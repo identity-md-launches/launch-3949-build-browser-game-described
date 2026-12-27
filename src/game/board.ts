@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { MARKS, type Materials } from './materials';
-import { heightAt, type Attempt, type Level, type LockState, type Way } from './rules';
+import { heightAt, leaking, sail, type Attempt, type Leak, type Level, type LockState, type Pipe, type Way } from './rules';
 
 /** World height of one mark of water. */
 export const UNIT = 0.7;
@@ -11,6 +11,8 @@ const CHAMBER = 2.1;
 const WALL = 0.36;
 /** How much of each canal belongs to the picture. The rest runs on out of view. */
 const CANAL = 1.75;
+/** From one boat to the next where they wait in a row. */
+const BERTH = 1.9;
 const RUN = 34;
 const DEPTH = 1.5;
 const TOP = MARKS * UNIT;
@@ -22,11 +24,27 @@ export const BENCH = -1.75;
 export const LOW = BENCH - 0.05;
 export const HIGH = TOP + 1.05;
 
-interface Water { body: THREE.Mesh; skin: THREE.Mesh; brim: THREE.Mesh; bed: number; level: number; rock: number; lean: number }
-interface Gate { leaf: THREE.Group; arm: THREE.Group; lamp: THREE.MeshStandardMaterial; x: number; open: number }
-interface Arrow { group: THREE.Group; material: THREE.MeshStandardMaterial; glow: number }
-interface Valve { wheel: THREE.Group; turn: number; aim: number; jolt: number; arrows: [Arrow, Arrow]; curve: THREE.CatmullRomCurve3 }
+interface Water { body: THREE.Mesh; skin: THREE.Mesh; brim: THREE.Mesh; light: THREE.MeshStandardMaterial; bed: number; level: number; rock: number; lean: number; flash: number; alarm: number }
+interface Gate { leaf: THREE.Group; arm: THREE.Group; lamp: THREE.MeshStandardMaterial; x: number; open: number; alarm: number }
+interface Arrow { group: THREE.Group; material: THREE.MeshStandardMaterial; way: Way; glow: number; press: number }
+interface Valve { wheel: THREE.Group; turn: number; aim: number; jolt: number; arrows: Arrow[]; curve: THREE.CatmullRomCurve3 }
 interface Drop { mesh: THREE.Mesh; valve: number; way: Way; age: number }
+
+/** What the board shows this frame. */
+export interface Showing {
+  readonly state: LockState;
+  /** The chosen arrow, or -1 for none. */
+  readonly valve: number;
+  readonly way: Way;
+  /** What the chosen turn would do. */
+  readonly preview: Attempt | null;
+  /** Where each boat floats this moment, in the board's own space. */
+  readonly boats: readonly number[];
+  readonly still: boolean;
+}
+
+/** Where the leak's spout lets go of its drops. */
+export interface Spout { readonly x: number; readonly y: number; readonly into: number }
 
 const smooth = (t: number): number => { const c = Math.min(1, Math.max(0, t)); return c * c * (3 - 2 * c); };
 
@@ -34,42 +52,57 @@ export class Board {
   readonly group = new THREE.Group();
   readonly width: number;
   private readonly left: number;
+  /** How much of the canal on the left is in the picture: enough for every boat that begins there. */
+  private readonly mooring: number;
+  readonly spout: Spout | null;
   private readonly count: number;
   private readonly waters: Water[] = [];
   private readonly gates: Gate[] = [];
   private readonly valves: Valve[] = [];
   private readonly drops: Drop[] = [];
   private readonly ghosts: THREE.Group[] = [];
+  private nozzle: THREE.MeshStandardMaterial | null = null;
   private readonly made: Array<THREE.BufferGeometry | THREE.Material> = [];
   private readonly box: THREE.BoxGeometry;
 
   constructor(private readonly level: Level, private readonly materials: Materials) {
     this.count = level.chambers.length;
-    this.width = CANAL * 2 + WALL + this.count * (CHAMBER + WALL);
+    const waiting = (level.boats ?? [-1]).filter((place) => place < 0).length;
+    this.mooring = CANAL + Math.max(0, waiting - 1) * BERTH;
+    this.width = this.mooring + CANAL + WALL + this.count * (CHAMBER + WALL);
     this.left = -this.width / 2;
     this.box = this.keep(new THREE.BoxGeometry(1, 1, 1));
     this.canal(-1);
     level.chambers.forEach((_chamber, i) => this.chamber(i));
     this.canal(this.count);
     for (let wall = 0; wall <= this.count; wall += 1) this.gate(wall);
-    level.valves.forEach((bore, i) => this.valve(i, bore));
+    level.pipes.forEach((pipe, i) => this.valve(i, pipe));
+    this.spout = level.leak ? this.leak(level.leak) : null;
     this.buildDrops();
     this.buildGhosts();
   }
 
   /** Middle of a place: -1 is the entry canal, the chamber count the exit canal. */
   centre(place: number): number {
-    if (place < 0) return this.left + CANAL / 2;
+    if (place < 0) return this.left + this.mooring - CANAL / 2;
     if (place >= this.count) return -this.left - CANAL / 2;
-    return this.left + CANAL + WALL + place * (CHAMBER + WALL) + CHAMBER / 2;
+    return this.left + this.mooring + WALL + place * (CHAMBER + WALL) + CHAMBER / 2;
   }
 
   /** Middle of the wall on the left of a chamber. */
   wallX(wall: number): number {
-    return this.left + CANAL + WALL / 2 + wall * (CHAMBER + WALL);
+    return this.left + this.mooring + WALL / 2 + wall * (CHAMBER + WALL);
   }
 
-  /** World height of the water the boat sits on at x, as it stands on screen this moment. */
+  /** Where a boat rests. Boats that share a canal wait in a row, the one furthest on in front. */
+  berth(state: LockState, boat: number): number {
+    const place = state.boats[boat];
+    if (place < 0) return this.centre(place) - BERTH * state.boats.filter((other, i) => i < boat && other < 0).length;
+    if (place >= this.count) return this.centre(place) + BERTH * state.boats.filter((other, i) => i > boat && other >= this.count).length;
+    return this.centre(place);
+  }
+
+  /** World height of the water a boat sits on at x, as it stands on screen this moment. */
   surfaceAt(x: number): number {
     for (let wall = 0; wall <= this.count; wall += 1) {
       const at = this.wallX(wall);
@@ -87,6 +120,8 @@ export class Board {
     this.waters.forEach((water, i) => {
       water.level = heightAt(this.level, state, i - 1) * UNIT;
       water.rock = 0;
+      water.flash = 0;
+      water.alarm = 0;
     });
   }
 
@@ -94,8 +129,10 @@ export class Board {
   pour(valve: number, way: Way): void {
     const v = this.valves[valve];
     v.aim += way * Math.PI * -0.75;
-    this.waters[valve + 1].rock = 1;
-    this.waters[valve + 2].rock = 1;
+    for (const arrow of v.arrows) if (arrow.way === way) arrow.press = 1;
+    for (const water of [this.waters[valve + 1], this.waters[valve + 2]]) water.rock = 1;
+    this.waters[way > 0 ? valve + 2 : valve + 1].flash = 1;
+    this.waters[way > 0 ? valve + 1 : valve + 2].flash = 0.35;
     this.drops.forEach((drop, i) => {
       drop.valve = valve;
       drop.way = way;
@@ -103,17 +140,36 @@ export class Board {
     });
   }
 
-  /** A turn the lock does not allow: the wheel knocks and comes back. */
-  knock(valve: number): void {
+  /** A turn the lock does not allow: the wheel knocks and comes back, and the chamber that stopped it lights red. */
+  knock(valve: number, chamber: number): void {
     this.valves[valve].jolt = 1;
+    this.waters[chamber + 1].alarm = 1;
+  }
+
+  /** A gate that stays shut: its lamp flares, and the water on both sides lights red. */
+  bar(wall: number): void {
+    this.gates[wall].alarm = 1;
+    this.waters[wall].alarm = 1;
+    this.waters[wall + 1].alarm = 1;
+  }
+
+  /** The leak let a mark through into a chamber. */
+  dripped(chamber: number): void {
+    const water = this.waters[chamber + 1];
+    water.flash = 1;
+    water.rock = Math.max(water.rock, 0.7);
   }
 
   /** Water moved by an undo or a restart. */
   ripple(): void {
-    for (const water of this.waters) water.rock = Math.max(water.rock, 0.5);
+    for (const water of this.waters) {
+      water.rock = Math.max(water.rock, 0.5);
+      water.flash = Math.max(water.flash, 0.5);
+    }
   }
 
-  update(dt: number, time: number, state: LockState, valve: number, way: Way, preview: Attempt | null, boatX: number, still: boolean): void {
+  update(dt: number, time: number, showing: Showing): void {
+    const { state, valve, way, preview, boats, still } = showing;
     this.waters.forEach((water, i) => {
       const goal = heightAt(this.level, state, i - 1) * UNIT;
       water.level += (goal - water.level) * (1 - Math.exp(-dt * 6));
@@ -124,40 +180,51 @@ export class Board {
       water.skin.rotation.z = water.lean;
       water.brim.position.y = water.level - 0.012;
       water.brim.rotation.z = water.lean;
+      water.flash *= Math.exp(-dt * 3.4);
+      water.alarm *= Math.exp(-dt * 2.6);
+      const red = Math.min(1, water.alarm * 1.4);
+      water.light.emissive.setRGB(0.25 + red * 0.75, 0.87 - red * 0.75, 0.79 - red * 0.72);
+      water.light.emissiveIntensity = 0.75 + (still ? 0.5 : 2.2) * Math.max(water.flash, water.alarm);
+      water.brim.scale.y = 1 + (still ? 0 : 1.6) * Math.max(water.flash, water.alarm);
     });
 
     this.gates.forEach((gate, wall) => {
-      const ahead = state.boat + 1 === wall && heightAt(this.level, state, wall - 1) === heightAt(this.level, state, wall);
-      const passing = Math.abs(boatX - gate.x) < 1.05;
+      const ahead = state.boats.some((place, i) => place + 1 === wall && sail(this.level, state, i).next !== null);
+      const passing = boats.some((x) => Math.abs(x - gate.x) < 1.05);
       const goal = ahead || passing ? 1 : 0;
       gate.open += (goal - gate.open) * (1 - Math.exp(-dt * 7));
       gate.leaf.rotation.y = gate.open * Math.PI * 0.49;
       gate.arm.rotation.z = gate.open * 0.95;
       gate.lamp.emissive.setRGB(0.75 - gate.open * 0.7, 0.03 + gate.open * 0.87, 0.015 + gate.open * 0.4);
-      gate.lamp.emissiveIntensity = 0.8 + gate.open * 1.2;
+      gate.alarm *= Math.exp(-dt * 2.6);
+      gate.lamp.emissiveIntensity = 0.8 + gate.open * 1.2 + gate.alarm * (still ? 0.8 : 4);
     });
 
     this.valves.forEach((v, i) => {
       v.turn += (v.aim - v.turn) * (1 - Math.exp(-dt * 7));
       v.jolt = Math.max(0, v.jolt - dt * 3.2);
       v.wheel.rotation.z = v.turn + (still ? 0 : Math.sin(v.jolt * 22) * v.jolt * 0.16);
-      v.arrows.forEach((arrow, side) => {
-        const chosen = i === valve && (side === 0 ? -1 : 1) === way;
+      v.arrows.forEach((arrow) => {
+        const chosen = i === valve && arrow.way === way;
+        arrow.press *= Math.exp(-dt * 6);
         arrow.glow += ((chosen ? 1 : 0) - arrow.glow) * (1 - Math.exp(-dt * 16));
         const blocked = chosen && preview !== null && preview.next === null;
         arrow.material.emissive.setRGB(1, blocked ? 0.12 : 0.4, blocked ? 0.06 : 0.05);
-        arrow.material.emissiveIntensity = 0.12 + arrow.glow * (blocked ? 0.4 : 0.85 + (still ? 0 : Math.sin(time * 5) * 0.18));
+        arrow.material.emissiveIntensity = 0.12 + arrow.glow * (blocked ? 0.4 : 0.85 + (still ? 0 : Math.sin(time * 5) * 0.18)) + arrow.press * (still ? 0.4 : 2.4);
         arrow.group.scale.setScalar(1 + arrow.glow * 0.28);
         arrow.group.position.z = PIPE_Z + 0.42 + arrow.glow * 0.08;
+        arrow.group.position.x = v.wheel.position.x + arrow.way * (0.68 + (still ? 0 : arrow.press * 0.14));
       });
     });
 
-    this.ghosts.forEach((ghost, side) => {
-      const place = valve + side;
-      const next = preview === null ? null : preview.next;
-      ghost.visible = next !== null;
-      if (next !== null) ghost.position.set(this.centre(place), next.water[place] * UNIT, DEPTH / 2 + 0.1);
+    // Every chamber the turn would change, whether the pipe does it or the leak at the end of the move.
+    const after = preview === null ? null : preview.next;
+    this.ghosts.forEach((ghost, place) => {
+      ghost.visible = after !== null && after.water[place] !== state.water[place];
+      if (after !== null) ghost.position.y = after.water[place] * UNIT;
     });
+    const running = leaking(this.level, state.water);
+    if (this.nozzle) this.nozzle.emissiveIntensity = running ? 0.5 + state.drip * 0.45 : 0.05;
 
     for (const drop of this.drops) {
       if (drop.age > 1) { drop.mesh.visible = false; continue; }
@@ -219,14 +286,15 @@ export class Board {
     const skinShape = this.keep(new THREE.PlaneGeometry(width, DEPTH - 0.08, 1, 1).rotateX(-Math.PI / 2));
     const skin = this.add(skinShape, this.materials.skin, x, surface, 0, this.group, false);
     skin.renderOrder = 3;
-    const brim = this.add(this.keep(new THREE.BoxGeometry(width, 0.035, 0.03)), this.materials.brim, x, surface, DEPTH / 2 - 0.03, this.group, false);
-    this.waters.push({ body, skin, brim, bed, level: surface, rock: 0, lean: 0 });
+    const light = this.keep(this.materials.brim.clone());
+    const brim = this.add(this.keep(new THREE.BoxGeometry(width, 0.035, 0.03)), light, x, surface, DEPTH / 2 - 0.03, this.group, false);
+    this.waters.push({ body, skin, brim, light, bed, level: surface, rock: 0, lean: 0, flash: 0, alarm: 0 });
   }
 
   private canal(place: number): void {
     const { brass, glass, iron } = this.materials;
     const entry = place < 0;
-    const near = entry ? this.left + CANAL : -this.left - CANAL;
+    const near = entry ? this.left + this.mooring : -this.left - CANAL;
     const far = entry ? near - RUN : near + RUN;
     const x0 = Math.min(near, far);
     const x1 = Math.max(near, far);
@@ -315,10 +383,11 @@ export class Board {
     this.group.add(arm);
     const blade = this.add(this.box, paint, 0.34, 0, 0, arm);
     blade.scale.set(0.5, 0.13, 0.035);
-    this.gates.push({ leaf, arm, lamp, x, open: 0 });
+    this.gates.push({ leaf, arm, lamp, x, open: 0, alarm: 0 });
   }
 
-  private valve(index: number, bore: number): void {
+  private valve(index: number, pipe: Pipe): void {
+    const { bore } = pipe;
     const { brass, glass, paint, iron } = this.materials;
     const x = this.wallX(index + 1);
     const a = this.centre(index) + 0.48;
@@ -348,7 +417,10 @@ export class Board {
       bar.scale.set(0.34, 0.06, 0.05);
       bar.rotation.z = angle;
     }
-    const arrows: [Arrow, Arrow] = [this.arrow(x, -1, bore), this.arrow(x, 1, bore)];
+    const arrows: Arrow[] = [];
+    if (pipe.only !== 1) arrows.push(this.arrow(x, -1, bore));
+    if (pipe.only !== -1) arrows.push(this.arrow(x, 1, bore));
+    if (pipe.only !== undefined) this.oneWay(x, pipe.only, radius);
     this.valves.push({ wheel, turn: 0, aim: 0, jolt: 0, arrows, curve });
   }
 
@@ -364,7 +436,37 @@ export class Board {
     const shape = new THREE.Shape([new THREE.Vector2(-0.16, -0.24), new THREE.Vector2(0.2, 0), new THREE.Vector2(-0.16, 0.24), new THREE.Vector2(-0.07, 0)]);
     const head = this.keep(new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.015, bevelSegments: 2 }));
     for (let i = 0; i < bore; i += 1) this.add(head, material, (i - (bore - 1) / 2) * 0.23, 0, 0, group);
-    return { group, material, glow: 0 };
+    return { group, material, way, glow: 0, press: 0 };
+  }
+
+  /** The one-way gate: a brass box round the pipe, and a no-entry sign where the other arrow would be. */
+  private oneWay(x: number, only: Way, radius: number): void {
+    const { brass, paint, enamel } = this.materials;
+    const side = x - only * 0.68;
+    const box = this.add(this.keep(new RoundedBoxGeometry(0.34, radius * 2 + 0.3, radius * 2 + 0.24, 2, 0.05)), brass, side, PIPE_Y, PIPE_Z);
+    box.castShadow = true;
+    const disc = this.keep(new THREE.CylinderGeometry(0.25, 0.25, 0.07, 30).rotateX(Math.PI / 2));
+    this.add(disc, paint, side, PIPE_Y, PIPE_Z + 0.42);
+    this.add(this.keep(new THREE.TorusGeometry(0.255, 0.028, 8, 32)), brass, side, PIPE_Y, PIPE_Z + 0.45);
+    this.add(this.box, enamel, side, PIPE_Y, PIPE_Z + 0.47).scale.set(0.32, 0.1, 0.03);
+  }
+
+  /** The leak: a spout from one chamber, at the height of its crack, bent down over the next. */
+  private leak(leak: Leak): Spout {
+    const { brass, iron } = this.materials;
+    const wall = this.wallX(leak.to > 0 ? leak.chamber + 1 : leak.chamber);
+    const y = leak.crack * UNIT + 0.07;
+    const z = DEPTH / 2 + 0.23;
+    const at = (dx: number, dy: number, dz = 0): THREE.Vector3 => new THREE.Vector3(wall + leak.to * dx, y + dy, z + dz);
+    const curve = new THREE.CatmullRomCurve3([at(-0.52, 0, -0.3), at(-0.5, 0, -0.1), at(-0.36, 0.01), at(0, 0.02), at(0.36, 0.02), at(0.5, -0.04), at(0.53, -0.2)], false, 'catmullrom', 0.4);
+    this.add(this.keep(new THREE.TubeGeometry(curve, 40, 0.062, 12)), brass, 0, 0, 0);
+    const plate = this.keep(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 24).rotateX(Math.PI / 2));
+    this.add(plate, iron, wall - leak.to * 0.52, y, DEPTH / 2 + 0.06);
+    this.add(this.keep(new THREE.CylinderGeometry(0.095, 0.075, 0.1, 18)), brass, wall + leak.to * 0.53, y - 0.2, z);
+    const nozzle = this.keep(new THREE.MeshStandardMaterial({ color: 0x1c5a62, emissive: 0x6be8e0, emissiveIntensity: 0.1, roughness: 0.25 }));
+    this.add(this.keep(new THREE.SphereGeometry(0.062, 14, 10)), nozzle, wall + leak.to * 0.53, y - 0.25, z);
+    this.nozzle = nozzle;
+    return { x: wall + leak.to * 0.53, y: y - 0.3, into: leak.chamber + leak.to };
   }
 
   private buildDrops(): void {
@@ -376,14 +478,15 @@ export class Board {
     }
   }
 
-  /** Dashed lines where the water would stand after the chosen turn. */
+  /** Dashed lines in each chamber where the water would stand after the chosen turn. */
   private buildGhosts(): void {
-    for (let side = 0; side < 2; side += 1) {
+    for (let place = 0; place < this.count; place += 1) {
       const ghost = new THREE.Group();
       for (let i = 0; i < 6; i += 1) {
         const dash = this.add(this.box, this.materials.ghost, (i - 2.5) * 0.31, 0, 0, ghost, false);
         dash.scale.set(0.17, 0.05, 0.03);
       }
+      ghost.position.set(this.centre(place), 0, DEPTH / 2 + 0.1);
       ghost.visible = false;
       this.group.add(ghost);
       this.ghosts.push(ghost);

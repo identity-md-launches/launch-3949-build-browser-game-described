@@ -10,6 +10,7 @@ export interface Materials {
   readonly brass: THREE.MeshStandardMaterial;
   readonly iron: THREE.MeshStandardMaterial;
   readonly paint: THREE.MeshStandardMaterial;
+  readonly enamel: THREE.MeshStandardMaterial;
   readonly wood: THREE.MeshStandardMaterial;
   readonly wall: THREE.MeshStandardMaterial;
   readonly stone: THREE.MeshStandardMaterial;
@@ -62,6 +63,7 @@ export function createMaterials(kit: Kit): Materials {
     brass: solid({ color: 0xc98f42, map: metal.map, bumpMap: metal.relief, bumpScale: 0.6, metalness: 0.95, roughness: 0.34 }),
     iron: solid({ color: 0x4a4a4c, map: metal.map, bumpMap: metal.relief, bumpScale: 0.8, metalness: 0.8, roughness: 0.55 }),
     paint: solid({ color: 0x9c3324, map: metal.map, bumpMap: metal.relief, bumpScale: 0.4, metalness: 0.15, roughness: 0.45 }),
+    enamel: solid({ color: 0xfff0d2, map: metal.map, bumpMap: metal.relief, bumpScale: 0.3, roughness: 0.4 }),
     wood: solid({ color: 0xffffff, map: oak.map, bumpMap: oak.relief, bumpScale: 1.2, roughness: 0.62 }),
     wall: solid({ color: 0x8a7a6c, map: wallMap, bumpMap: wallRelief, bumpScale: 2, roughness: 0.94 }),
     stone: solid({ color: 0xb9aa97, map: blocks.map, bumpMap: blocks.relief, bumpScale: 1.2, roughness: 0.9 }),

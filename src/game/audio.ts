@@ -10,6 +10,10 @@ export interface Sound {
   pour(to: number, bore: number): void;
   blocked(): void;
   gate(): void;
+  /** The leak let a mark through. */
+  drip(): void;
+  /** The boat's bell, rung for advice or to change boats. The second boat's is lower. */
+  bell(boat: number): void;
   sail(): void;
   undo(): void;
   restart(): void;
@@ -135,6 +139,15 @@ export function createSound(kit: Kit): Sound {
       wash(260, 700, 0, 0.35, 0.14, 2);
       tone('sine', 659.26, 659.26, 0.05, 0.5, 0.08);
       tone('sine', 880, 880, 0.16, 0.7, 0.08);
+    },
+    drip() {
+      [0, 0.13, 0.24].forEach((start, i) => tone('sine', 1250 - i * 190, 2100 - i * 260, 0.18 + start, 0.09, 0.12));
+      wash(900, 500, 0.2, 0.4, 0.13, 2);
+    },
+    bell(boat) {
+      const pitch = boat > 0 ? 659.26 : 987.77;
+      bell(pitch, 0, 0.1);
+      bell(pitch, 0.2, 0.08);
     },
     sail() {
       wash(500, 1300, 0, 0.9, 0.2, 0.8);

@@ -1,17 +1,25 @@
-// The boat: a small wooden launch with a brass lantern and a pennant.
+// The boats: small wooden launches, each with a brass lantern and a pennant.
 import * as THREE from 'three';
 import type { Materials } from './materials';
 
 /** How far the middle of the hull rides above the water. */
 const FREEBOARD = 0.09;
 
+export interface Livery { readonly hull: number; readonly keel: number; readonly trim: number }
+
 export interface Boat {
   readonly group: THREE.Group;
-  /** Waves the flag and rocks the hull. `speed` leans it into its way. */
-  update(dt: number, time: number, speed: number, still: boolean): void;
+  /** A boat that has no part in the lock is out of sight. */
+  show(visible: boolean): void;
+  /** Its bell was rung: it bobs up and its lantern flares. */
+  hop(): void;
+  /** It tried a shut gate and was turned back. */
+  nudge(): void;
+  /** Waves the flag and rocks the hull. `speed` leans it into its way; `chosen` turns its lantern up. */
+  update(dt: number, time: number, speed: number, chosen: boolean, still: boolean): void;
 }
 
-export function buildBoat(materials: Materials): Boat {
+export function buildBoat(materials: Materials, livery: Livery): Boat {
   const group = new THREE.Group();
   const hullGroup = new THREE.Group();
   hullGroup.scale.setScalar(1.22);
@@ -41,12 +49,13 @@ export function buildBoat(materials: Materials): Boat {
     return geometry;
   };
   const painted = (color: number): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, map: materials.brass.map, bumpMap: materials.brass.bumpMap, bumpScale: 0.3, roughness: 0.45 });
-  const cream = painted(0xfff0d2);
+  const cream = painted(livery.hull);
+  const trim = painted(livery.trim);
   add(shaped(1.36, 0.38, 0.72), cream, 0, 0.03, 0);
-  add(shaped(1.38, 0.1, 0.66), painted(0x1f5a55), 0, -0.1, 0);
-  add(shaped(1.4, 0.07, 0.78), materials.paint, 0, 0.23, 0);
+  add(shaped(1.38, 0.1, 0.66), painted(livery.keel), 0, -0.1, 0);
+  add(shaped(1.4, 0.07, 0.78), trim, 0, 0.23, 0);
   add(new THREE.BoxGeometry(0.5, 0.26, 0.42), cream, -0.2, 0.38, 0);
-  add(new THREE.BoxGeometry(0.6, 0.05, 0.52), materials.paint, -0.2, 0.53, 0);
+  add(new THREE.BoxGeometry(0.6, 0.05, 0.52), trim, -0.2, 0.53, 0);
   for (const x of [-0.32, -0.08]) add(new THREE.CylinderGeometry(0.065, 0.065, 0.44, 16).rotateX(Math.PI / 2), materials.brass, x, 0.4, 0);
   add(new THREE.CylinderGeometry(0.05, 0.06, 0.3, 14), materials.brass, -0.36, 0.7, 0);
   add(new THREE.CylinderGeometry(0.018, 0.022, 0.86, 10), materials.brass, 0.2, 0.64, 0);
@@ -57,30 +66,49 @@ export function buildBoat(materials: Materials): Boat {
   add(new THREE.ConeGeometry(0.09, 0.07, 12), materials.brass, 0.5, 0.55, 0);
   const lantern = new THREE.PointLight(0xffb566, 2.2, 3.6, 1.8);
   lantern.position.set(0.5, 0.5, 0.35);
-  hullGroup.add(lantern);
+  group.add(lantern); // beside the hull, not in it: a light that comes and goes makes every surface compile again
 
   const flag = new THREE.PlaneGeometry(0.4, 0.2, 10, 1);
   const flagAt = flag.getAttribute('position');
   for (let i = 0; i < flagAt.count; i += 1) flagAt.setY(i, flagAt.getY(i) * (0.5 - flagAt.getX(i) / 0.4));
   flag.translate(0.2, 0, 0);
-  const cloth = materials.paint.clone();
+  const cloth = trim.clone();
   cloth.side = THREE.DoubleSide;
-  cloth.metalness = 0;
   const pennant = add(flag, cloth, 0.2, 0.98, 0);
   pennant.rotation.y = Math.PI;
 
   let lean = 0;
+  let hop = 0;
+  let nudge = 0;
+  let glow = 1;
+  let shown = true;
   return {
     group,
-    update(dt, time, speed, still) {
+    show(visible) {
+      shown = visible;
+      hullGroup.visible = visible;
+      if (!visible) lantern.intensity = 0;
+    },
+    hop() { hop = 1; },
+    nudge() { nudge = 1; },
+    update(dt, time, speed, chosen, still) {
+      if (!shown) return;
+      hop = Math.max(0, hop - dt * 1.7);
+      nudge = Math.max(0, nudge - dt * 2.6);
+      glow += ((chosen ? 1 : 0.35) - glow) * (1 - Math.exp(-dt * 9));
+      const flare = still ? hop * 0.5 : hop * hop * 2;
+      flame.emissiveIntensity = 0.6 + glow * 1.8 + flare;
+      lantern.intensity = glow * 2.2 + flare * 2;
       lean += (speed * 0.035 - lean) * (1 - Math.exp(-dt * 5));
-      hullGroup.rotation.z = still ? 0 : lean + Math.sin(time * 1.5) * 0.018;
-      hullGroup.rotation.x = still ? 0 : Math.sin(time * 1.1 + 1) * 0.03;
-      hullGroup.position.y = FREEBOARD + (still ? 0 : Math.sin(time * 1.9) * 0.012);
+      const bounce = still ? 0 : Math.abs(Math.sin(hop * Math.PI * 2)) * hop * 0.16;
+      hullGroup.position.x = still ? 0 : Math.sin(nudge * Math.PI) * 0.22;
+      hullGroup.rotation.z = still ? 0 : lean + Math.sin(time * 1.5) * 0.018 - Math.sin(nudge * Math.PI * 2) * 0.07;
+      hullGroup.rotation.x = still ? 0 : Math.sin(time * 1.1 + 1) * 0.03 + Math.sin(hop * 14) * hop * 0.08;
+      hullGroup.position.y = FREEBOARD + bounce + (still ? 0 : Math.sin(time * 1.9) * 0.012);
       if (still) return;
       for (let i = 0; i < flagAt.count; i += 1) flagAt.setZ(i, Math.sin(time * 6 - flagAt.getX(i) * 14) * 0.13 * flagAt.getX(i));
       flagAt.needsUpdate = true;
-      lantern.intensity = 2.2 + Math.sin(time * 9) * 0.12 + Math.sin(time * 23) * 0.08;
+      lantern.intensity += glow * (Math.sin(time * 9) * 0.12 + Math.sin(time * 23) * 0.08);
     },
   };
 }

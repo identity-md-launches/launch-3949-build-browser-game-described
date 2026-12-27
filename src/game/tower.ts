@@ -124,7 +124,7 @@ export function buildTower(kit: Kit, scene: THREE.Scene, materials: Materials): 
     add(new THREE.CylinderGeometry(0.03, 0.03, 20, 8), materials.iron, x, 16.6, -2.2);
     add(shade, enamel, x, 6.5, -2.2);
     add(new THREE.SphereGeometry(0.17, 16, 12), bulb, x, 6.28, -2.2);
-    const light = new THREE.PointLight(0xffb469, 30, 16, 1.7);
+    const light = new THREE.PointLight(0xffb469, 15, 16, 1.7);
     light.position.set(x, 5.9, 0.2);
     scene.add(light);
   }
@@ -148,20 +148,30 @@ export function buildTower(kit: Kit, scene: THREE.Scene, materials: Materials): 
   fill.position.set(8, 3, 10);
   scene.add(fill, new THREE.HemisphereLight(0x9a8672, 0x20160e, 0.55));
 
+  // The day goes by as the locks open: gold afternoon light at first, dusk by the last.
+  const noon = new THREE.Color(0xffe2b8);
+  const dusk = new THREE.Color(0xff9a5c);
   let hour = 0;
   let shownHour = 0;
+  let ring = 0;
   return {
     hang(y, scale) {
       clock.position.y = y;
       clock.scale.setScalar(scale);
     },
-    strike(next) { hour = next; },
-    setHour(next) { hour = next; shownHour = next; },
+    strike(next) { hour = next; ring = 1; },
+    setHour(next) { hour = next; shownHour = next; ring = 0; },
     update(dt, time, still) {
       shownHour += (hour - shownHour) * (1 - Math.exp(-dt * 1.6));
       hourHand.rotation.z = (-shownHour / 12) * Math.PI * 2;
       // The long hand sweeps once round for each hour, and rests on twelve.
       minuteHand.rotation.z = -shownHour * Math.PI * 2;
+      ring *= Math.exp(-dt * 0.9);
+      const late = Math.min(1, shownHour / 8);
+      key.color.copy(noon).lerp(dusk, late);
+      key.intensity = 2.1 - late * 0.75;
+      fill.intensity = 0.7 + late * 0.45;
+      opal.emissiveIntensity = 0.62 + late * 0.12 + (still ? 0 : ring * 0.5);
       if (still) return;
       // Clockwork moves in beats: most of each second at rest, then one tooth on.
       const beat = Math.floor(time) + Math.min(1, (time % 1) * 5);
