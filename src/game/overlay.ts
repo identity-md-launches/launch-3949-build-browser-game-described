@@ -1,256 +1,165 @@
-// What is drawn over the view on the kit's HUD canvas: a compass strip, a
-// marker for each place the player has to go, the ring that fills while a
-// brazier is being lit, and the dark and red edges of the screen.
-//
-// The compass and the markers are laid out three ways: for a wide view, for an
-// upright phone and for a phone on its side. On a phone they keep to the room
-// the kit's own heads-up display leaves (see hudroom.ts).
-import * as THREE from 'three';
-import type { HudLayout } from '../platform/kit/types';
-import { hudRoom } from './hudroom';
+// What the game draws over the view: the height of every stretch of water, the
+// sign between the two the boat has to join, and the keys. All of it stands
+// inside the part of the view the kit's layout reports as free.
+import type { HudLayout, InputState } from '../platform/kit/types';
+import type { Board } from './board';
+import { DRAUGHT, heightAt, type Level, type LockState } from './rules';
+import { PROMPT, type View } from './view';
+import { context } from './textures';
 
-export interface Marker { x: number; y: number; z: number; color: string; urgent?: boolean }
+export const INK = '#f6ead2';
+export const ACCENT = '#efb64f';
+export const SURFACE = '#11181a';
+const OPEN = '#8ff0c4';
+const PLATE = 'rgba(12, 17, 19, 0.9)';
+const EDGE = 'rgba(239, 182, 79, 0.55)';
+const FACE = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 
-export interface OverlayState {
-  camera: THREE.PerspectiveCamera;
-  markers: Marker[];
-  playerX: number;
-  playerZ: number;
-  health: number;
-  /** 1 right after a hit, falling to 0. */
-  hurt: number;
-  /** Where the lighting ring goes and how full it is, or null. */
-  channel: { x: number; y: number; z: number; progress: number } | null;
-  reducedMotion: boolean;
-  time: number;
+export interface Reading {
+  readonly level: Level;
+  readonly state: LockState;
+  readonly canUndo: boolean;
+  readonly canRestart: boolean;
+  /** The gate ahead of the boat is open. */
+  readonly open: boolean;
+  readonly device: InputState['device'];
+  /** False between locks, when only the picture shows. */
+  readonly live: boolean;
 }
 
-const view = new THREE.Vector3();
-const forward = new THREE.Vector3();
-const FONT = '600 12px system-ui, -apple-system, Segoe UI, sans-serif';
-const placed: number[] = [];
+interface Chip { readonly keys: string; readonly text: string; readonly tone: 'plain' | 'bright' | 'faint' }
 
-export function clearOverlay(canvas: HTMLCanvasElement): void {
-  const ctx = canvas.getContext('2d');
-  if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+function chips(reading: Reading): Chip[] {
+  const pad = reading.device === 'gamepad';
+  return [
+    { keys: pad ? 'Stick' : 'A D', text: 'Pick arrow', tone: 'plain' },
+    { keys: pad ? 'RT' : 'F', text: 'Turn valve', tone: 'plain' },
+    { keys: pad ? 'A' : 'Space', text: 'Sail', tone: reading.open ? 'bright' : 'faint' },
+    { keys: pad ? 'B' : 'Shift', text: 'Undo', tone: reading.canUndo ? 'plain' : 'faint' },
+    { keys: pad ? 'X' : 'E', text: 'Restart', tone: reading.canRestart ? 'plain' : 'faint' },
+  ];
 }
 
-export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, state: OverlayState): void {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
+export class Overlay {
+  private readonly ctx: CanvasRenderingContext2D;
 
-  // Dark corners always; red edges when the casing is failing or was just hit.
-  const corner = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.56);
-  corner.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  corner.addColorStop(1, 'rgba(0, 0, 0, 0.5)');
-  ctx.fillStyle = corner;
-  ctx.fillRect(0, 0, w, h);
-  const low = Math.max(0, 0.55 - state.health) / 0.55;
-  const throb = state.reducedMotion ? 0.8 : 0.7 + 0.3 * Math.sin(state.time * 5);
-  const red = Math.min(0.75, low * 0.4 * throb + (state.reducedMotion ? 0 : state.hurt * 0.5));
-  if (red > 0.01) {
-    const edge = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.hypot(w, h) * 0.55);
-    edge.addColorStop(0, 'rgba(190, 30, 20, 0)');
-    edge.addColorStop(1, `rgba(190, 30, 20, ${red.toFixed(3)})`);
-    ctx.fillStyle = edge;
-    ctx.fillRect(0, 0, w, h);
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    this.ctx = context(canvas);
   }
 
-  const camera = state.camera;
-  camera.getWorldDirection(forward);
-  const heading = Math.atan2(forward.x, -forward.z);
-
-  // Compass strip. Top centre on a wide view. On an upright phone it goes under the objective and the
-  // pause button; on a phone on its side, into the gap between them, or under the objective if that is too small.
-  const room = hudRoom(layout);
-  const phone = room.shape !== 'wide';
-  let stripWidth = Math.min(360, w * 0.5);
-  let cx = w / 2;
-  let top = 18;
-  // The part of the view the markers may use.
-  let fieldLeft = 0;
-  let fieldRight = w;
-  let fieldTop = 0;
-  let fieldBottom = h;
-  if (phone) {
-    const gap = room.slot.r - room.slot.l;
-    if (room.shape === 'side' && gap >= 150) {
-      stripWidth = Math.min(360, gap);
-      cx = (room.slot.l + room.slot.r) / 2;
-      top = room.slot.t + 10;
-      fieldTop = room.clear.t;
-    } else {
-      stripWidth = Math.min(360, room.clear.r - room.clear.l);
-      cx = (room.clear.l + room.clear.r) / 2;
-      top = room.clear.t + 10;
-      fieldTop = top + 24;
-    }
-    fieldRight = room.shape === 'side' ? room.clear.r : w;
-    fieldBottom = Math.max(fieldTop + 60, room.clear.b);
-  }
-  ctx.font = FONT;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'rgba(8, 12, 20, 0.45)';
-  ctx.fillRect(cx - stripWidth / 2, top - 10, stripWidth, 20);
-  const span = Math.PI * 0.6;
-  const onStrip = (bearing: number): number | null => {
-    let rel = bearing - heading;
-    while (rel > Math.PI) rel -= Math.PI * 2;
-    while (rel < -Math.PI) rel += Math.PI * 2;
-    if (Math.abs(rel) > span) return null;
-    return cx + (rel / span) * (stripWidth / 2 - 8);
-  };
-  const letters: Array<[string, number]> = [['N', 0], ['E', Math.PI / 2], ['S', Math.PI], ['W', -Math.PI / 2]];
-  for (const [letter, bearing] of letters) {
-    const x = onStrip(bearing);
-    if (x === null) continue;
-    ctx.fillStyle = letter === 'N' ? 'rgba(255, 230, 190, 0.95)' : 'rgba(210, 220, 240, 0.6)';
-    ctx.fillText(letter, x, top);
-  }
-  for (let tick = 0; tick < 8; tick += 1) {
-    const x = onStrip((tick / 8) * Math.PI * 2 + Math.PI / 8);
-    if (x === null) continue;
-    ctx.fillStyle = 'rgba(210, 220, 240, 0.3)';
-    ctx.fillRect(x - 0.5, top - 4, 1, 8);
-  }
-  ctx.fillStyle = 'rgba(255, 230, 190, 0.9)';
-  ctx.beginPath();
-  ctx.moveTo(cx, top + 15);
-  ctx.lineTo(cx - 5, top + 21);
-  ctx.lineTo(cx + 5, top + 21);
-  ctx.closePath();
-  ctx.fill();
-
-  // Markers.
-  const margin = phone ? 34 : 46;
-  placed.length = 0;
-  const tanHalf = Math.tan((camera.fov * Math.PI) / 360);
-  if (phone) {
-    // On a narrow view the arrows at the edges also step clear of the markers in view: note where those are first.
-    for (const marker of state.markers) {
-      if (Math.hypot(marker.x - state.playerX, marker.z - state.playerZ) < 6) continue;
-      view.set(marker.x, marker.y, marker.z).applyMatrix4(camera.matrixWorldInverse);
-      if (view.z >= -0.1) continue;
-      const qx = w / 2 + (view.x / (-view.z * tanHalf * camera.aspect)) * (w / 2);
-      const qy = h / 2 - (view.y / (-view.z * tanHalf)) * (h / 2);
-      if (qx > fieldLeft + margin && qx < fieldRight - margin && qy > fieldTop + 12 && qy < fieldBottom - 26) placed.push(qx, qy + 9, 24, 16);
-    }
-  }
-  /** Whether a box that size, centred there, would touch anything already placed. */
-  const taken = (x: number, y: number, halfWide: number, halfTall: number): boolean => {
-    for (let i = 0; i < placed.length; i += 4) if (Math.abs(placed[i] - x) < placed[i + 2] + halfWide && Math.abs(placed[i + 1] - y) < placed[i + 3] + halfTall) return true;
-    return false;
-  };
-  for (const marker of state.markers) {
-    const distance = Math.hypot(marker.x - state.playerX, marker.z - state.playerZ);
-    const bearing = Math.atan2(marker.x - camera.position.x, -(marker.z - camera.position.z));
-    const pip = onStrip(bearing);
-    ctx.fillStyle = marker.color;
-    if (pip !== null) {
-      ctx.beginPath();
-      ctx.arc(pip, top + 6, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    view.set(marker.x, marker.y, marker.z).applyMatrix4(camera.matrixWorldInverse);
-    const depth = -view.z;
-    let sx = 0;
-    let sy = 0;
-    let inside = false;
-    if (depth > 0.1) {
-      sx = w / 2 + (view.x / (depth * tanHalf * camera.aspect)) * (w / 2);
-      sy = h / 2 - (view.y / (depth * tanHalf)) * (h / 2);
-      inside = phone
-        ? sx > fieldLeft + margin && sx < fieldRight - margin && sy > fieldTop + 12 && sy < fieldBottom - 26
-        : sx > margin && sx < w - margin && sy > margin + 30 && sy < h - margin;
-    }
-    if (distance < 6) continue;
-    const pulse = marker.urgent && !state.reducedMotion ? 1 + 0.15 * Math.sin(state.time * 6) : 1;
-    if (inside) {
-      const size = 6 * pulse;
-      ctx.globalAlpha = Math.min(1, 0.35 + distance / 40);
-      ctx.beginPath();
-      ctx.moveTo(sx, sy - size);
-      ctx.lineTo(sx + size, sy);
-      ctx.lineTo(sx, sy + size);
-      ctx.lineTo(sx - size, sy);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = 'rgba(240, 236, 226, 0.9)';
-      ctx.fillText(`${Math.round(distance)} m`, sx, sy + size + 11);
-      ctx.globalAlpha = 1;
-    } else {
-      // Off screen: an arrow on the edge, pointing the way.
-      let dx = view.x;
-      let dy = -view.y;
-      // Behind the camera: send the arrow to the bottom edge, on the side to turn towards.
-      if (depth <= 0.1) { dy = Math.abs(dy) + Math.abs(view.z) * 0.5 + 0.001; if (Math.abs(dx) < 0.001) dx = 0.001; }
-      const angle = Math.atan2(dy, dx);
-      const rx = phone ? (fieldRight - fieldLeft) / 2 - margin : w / 2 - margin;
-      const ry = phone ? Math.max(20, (fieldBottom - fieldTop) / 2 - 18) : h / 2 - margin - 10;
-      const scale = 1 / Math.max(Math.abs(Math.cos(angle)) / rx, Math.abs(Math.sin(angle)) / ry);
-      let ex = (phone ? (fieldLeft + fieldRight) / 2 : w / 2) + Math.cos(angle) * scale;
-      // Kept above the meters and counters along the bottom.
-      let ey = phone ? (fieldTop + fieldBottom) / 2 + Math.sin(angle) * scale : Math.min(h - 124, h / 2 + 10 + Math.sin(angle) * scale);
-      // On a tablet, where the kit shows its action buttons on a wide view: not under them.
-      if (!phone && room.touch && ex > room.buttons.l - 30 && ey > room.buttons.t - 24 && ey < room.buttons.b + 24) ex = room.buttons.l - 30;
-      const words = `${Math.round(distance)} m`;
-      const wordsX = ex - Math.cos(angle) * 26;
-      const wordsDown = -Math.sin(angle) * 20;
-      let worded = true;
-      if (phone) {
-        // On a narrow view an arrow and its distance take the nearest free row on their edge, instead of sitting on
-        // another arrow or on a marker in view. With no row free the arrow goes without its distance.
-        const half = ctx.measureText(words).width / 2 + 3;
-        worded = false;
-        for (let step = 0; step < 28 && !worded; step += 1) {
-          for (const sign of step === 0 ? [1] : [1, -1]) {
-            const y = ey + sign * step * 8;
-            if (y < fieldTop + 10 || y > fieldBottom - 10) continue;
-            if (taken(ex, y, 13, 10) || taken(wordsX, y + wordsDown, half, 9)) continue;
-            ey = y;
-            worded = true;
-            break;
-          }
-        }
-        if (worded) placed.push(ex, ey, 13, 10, wordsX, ey + wordsDown, half, 9);
-      }
-      ctx.save();
-      ctx.translate(ex, ey);
-      ctx.rotate(angle);
-      ctx.beginPath();
-      ctx.moveTo(11 * pulse, 0);
-      ctx.lineTo(-6, -7 * pulse);
-      ctx.lineTo(-2, 0);
-      ctx.lineTo(-6, 7 * pulse);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      ctx.fillStyle = 'rgba(240, 236, 226, 0.85)';
-      if (worded) ctx.fillText(words, wordsX, ey + wordsDown);
-    }
+  clear(): void {
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
   }
 
-  // The ring that fills while lighting.
-  if (state.channel) {
-    view.set(state.channel.x, state.channel.y, state.channel.z).applyMatrix4(camera.matrixWorldInverse);
-    const depth = -view.z;
-    if (depth > 0.1) {
-      const sx = w / 2 + (view.x / (depth * tanHalf * camera.aspect)) * (w / 2);
-      const sy = h / 2 - (view.y / (depth * tanHalf)) * (h / 2);
-      ctx.lineWidth = 5;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(10, 14, 22, 0.6)';
-      ctx.beginPath();
-      ctx.arc(sx, sy, 20, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(255, 190, 110, 0.95)';
-      ctx.beginPath();
-      ctx.arc(sx, sy, 20, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, state.channel.progress));
-      ctx.stroke();
-    }
+  draw(layout: HudLayout, view: View, board: Board, reading: Reading): void {
+    this.clear();
+    if (!reading.live) return;
+    const { ctx } = this;
+    const { free } = layout;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(free.left, free.top, free.right - free.left, free.bottom - free.top);
+    ctx.clip();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    this.heights(view, board, reading);
+    if (!layout.touch) this.prompts(layout, chips(reading));
+    ctx.restore();
   }
+
+  private plate(x: number, y: number, w: number, h: number, fill: string, edge: string): void {
+    const { ctx } = this;
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - h / 2, w, h, 6);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = edge;
+    ctx.stroke();
+  }
+
+  /** One row of numbers under the water, so any two can be compared at a glance. */
+  private heights(view: View, board: Board, reading: Reading): void {
+    const { ctx } = this;
+    const { level, state } = reading;
+    const pixels = view.project(1, 0, 0.8).x - view.project(0, 0, 0.8).x;
+    const h = Math.max(20, Math.min(34, pixels * 0.52));
+    const w = h * 1.12;
+    const count = level.chambers.length;
+    for (let place = -1; place <= count; place += 1) {
+      const at = view.project(board.centre(place), 0.34, 0.8);
+      const near = place === state.boat || place === state.boat + 1;
+      const tone = near ? (reading.open ? OPEN : ACCENT) : INK;
+      this.plate(at.x, at.y, w, h, PLATE, near ? tone : 'rgba(246, 234, 210, 0.28)');
+      ctx.fillStyle = tone;
+      ctx.font = `700 ${Math.round(h * 0.68)}px ${FACE}`;
+      ctx.fillText(String(heightAt(level, state, place)), at.x, at.y + 1);
+    }
+    if (state.boat >= count) return;
+    // Between the two the boat has to join: equal, or not equal yet.
+    const at = view.project(board.wallX(state.boat + 1), 0.34, 0.8);
+    const r = h * 0.4;
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = reading.open ? OPEN : PLATE;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = reading.open ? OPEN : EDGE;
+    ctx.stroke();
+    ctx.strokeStyle = reading.open ? SURFACE : ACCENT;
+    ctx.lineWidth = Math.max(1.5, r * 0.2);
+    ctx.beginPath();
+    for (const dy of [-0.22, 0.22]) {
+      ctx.moveTo(at.x - r * 0.48, at.y + r * dy);
+      ctx.lineTo(at.x + r * 0.48, at.y + r * dy);
+    }
+    if (!reading.open) {
+      ctx.moveTo(at.x - r * 0.3, at.y + r * 0.6);
+      ctx.lineTo(at.x + r * 0.3, at.y - r * 0.6);
+    }
+    ctx.stroke();
+  }
+
+  /** The keys, along the foot of the free part. On touch the kit's buttons say it instead. */
+  private prompts(layout: HudLayout, row: Chip[]): void {
+    const { ctx } = this;
+    const { free } = layout;
+    const room = free.right - free.left - 24;
+    const measure = (list: Chip[]): Array<{ chip: Chip; key: number; text: number }> => list.map((chip) => {
+      ctx.font = `700 13px ${FACE}`;
+      const key = Math.max(24, ctx.measureText(chip.keys).width + 14);
+      ctx.font = `600 14px ${FACE}`;
+      return { chip, key, text: ctx.measureText(chip.text).width };
+    });
+    const total = (list: Array<{ key: number; text: number }>): number => list.reduce((sum, item) => sum + item.key + item.text + 7, 0) + (list.length - 1) * 20;
+    let list = measure(row);
+    if (total(list) > room) list = measure(row.filter((chip) => chip.tone === 'bright').concat(row.slice(0, 2)));
+    if (total(list) > room) list = list.slice(0, 1);
+    let x = (free.left + free.right) / 2 - total(list) / 2;
+    const y = free.bottom - PROMPT / 2;
+    this.plate((free.left + free.right) / 2, y, total(list) + 24, 34, 'rgba(12, 17, 19, 0.82)', 'rgba(246, 234, 210, 0.16)');
+    for (const { chip, key, text } of list) {
+      ctx.globalAlpha = chip.tone === 'faint' ? 0.55 : 1;
+      const bright = chip.tone === 'bright';
+      this.plate(x + key / 2, y, key, 22, bright ? OPEN : 'rgba(246, 234, 210, 0.12)', bright ? OPEN : 'rgba(246, 234, 210, 0.5)');
+      ctx.font = `700 13px ${FACE}`;
+      ctx.fillStyle = bright ? SURFACE : INK;
+      ctx.fillText(chip.keys, x + key / 2, y + 1);
+      ctx.textAlign = 'left';
+      ctx.font = `600 14px ${FACE}`;
+      ctx.fillStyle = bright ? OPEN : INK;
+      ctx.fillText(chip.text, x + key + 7, y + 1);
+      ctx.textAlign = 'center';
+      x += key + text + 27;
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+/** Why the lock did not allow a move, in words that say what to do about it. */
+export function sailRefusal(level: Level, state: LockState): string {
+  const here = heightAt(level, state, state.boat);
+  const ahead = heightAt(level, state, state.boat + 1);
+  if (here === ahead) return `The next chamber is too shallow. The boat needs ${DRAUGHT} mark of water under it.`;
+  return `The gate opens when both sides stand level. Here it is ${here}, ahead it is ${ahead}.`;
 }

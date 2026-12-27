@@ -1,0 +1,53 @@
+// The arrow the player has picked. Every valve has two, one for each way it can
+// send the water, and they stand in a row from left to right. A push of the
+// stick or a held key steps along the row; so does a drag of the mouse or thumb.
+import type { InputState } from '../platform/kit/types';
+import type { Way } from './rules';
+
+const PUSH = 0.5;
+const FIRST_REPEAT = 0.34;
+const NEXT_REPEAT = 0.16;
+/** Look change that counts as one step, in radians: about a thumb's width of drag. */
+const DRAG = 0.24;
+
+export class Cursor {
+  private index = 0;
+  private count = 2;
+  private leaning = 0;
+  private wait = 0;
+  private dragged = 0;
+
+  /** The valves of a new lock. Starts on the first arrow. */
+  reset(valves: number): void {
+    this.count = valves * 2;
+    this.index = 0;
+    this.leaning = 0;
+    this.dragged = 0;
+  }
+
+  get valve(): number { return Math.floor(this.index / 2); }
+  get way(): Way { return this.index % 2 === 0 ? -1 : 1; }
+
+  /** Reads one frame of input. True when a different arrow is picked. */
+  update(dt: number, input: InputState): boolean {
+    let steps = 0;
+    const lean = input.move.x > PUSH ? 1 : input.move.x < -PUSH ? -1 : 0;
+    if (lean !== this.leaning) {
+      this.leaning = lean;
+      this.wait = FIRST_REPEAT;
+      steps += lean;
+    } else if (lean !== 0) {
+      this.wait -= dt;
+      if (this.wait <= 0) { this.wait = NEXT_REPEAT; steps += lean; }
+    }
+    // A drag counts only while it goes on: small stray movements fade away.
+    this.dragged = this.dragged * Math.exp(-dt * 2.5) + input.look.x;
+    if (Math.abs(this.dragged) > DRAG) {
+      steps += Math.sign(this.dragged);
+      this.dragged = 0;
+    }
+    const before = this.index;
+    this.index = Math.min(this.count - 1, Math.max(0, this.index + steps));
+    return this.index !== before;
+  }
+}
