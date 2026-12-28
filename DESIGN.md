@@ -55,7 +55,9 @@ always takes the quickest way to the next open gate gets stuck in locks 2, 3, 4 
 the fewest moves in 5, 6 and 8.
 
 The sail that opens a lock can be undone too, while the lock stays in view: 1.3 seconds, or until the end screen
-after the last one. The lock counts toward the score and progress only when the canal moves on.
+after the last one. The lock counts toward the score and progress only when the canal moves on. Restart works in that
+moment as well. If Undo then brings the solved lock back, it is sent off again from the start, and the canal waits
+until the boats have floated back to the exit.
 
 A lock scores 1000, less 40 for each move over the fewest, and never less than 400. Undone moves do not count.
 
@@ -143,7 +145,7 @@ no-entry sign where the other arrow would be. The leak's count is a row of drops
 | Effects | `effects.ts` | A pool of drops, a pool of soft glows and one lamp for every splash, bubble, puff, spark and flash. |
 | Skipper | `skipper.ts` | Searches ahead a little each frame. Says how many moves are left, or how many to undo when there is no way out. |
 | Arrow picker | `cursor.ts` | Stick, held key and drag all step along the same row of arrows. A one-way pipe has only one. |
-| Click or drag | `press.ts` | Where the mouse is not captured, a press acts on release or after 0.2 s, and not at all once it has dragged about 8 px. |
+| Click or drag | `press.ts` | Where the mouse may not be captured, a press acts on release or after 0.2 s, and not at all once it has dragged about 8 px. Nothing waits once the mouse has moved the view with no button held, or an arrow has been picked with keys by a player who has not dragged. |
 | Words | `words.ts` | The heights and the open gate in a sentence, and why a turn was refused, with a way on that the pipes allow. |
 | Overlay | `overlay.ts` | Heights, equal signs, leak count, mark over the chosen boat, key prompts. |
 | Kit display | `readOut` in `index.ts` | Lock number and goal, gates passed, moves, fewest moves, score. |
@@ -188,28 +190,42 @@ dust and sky, the lock that works itself behind the title, and the travel betwee
 
 # Validation
 
-Stage 3, checked on the final source and the export in `dist/`, in headless Chromium with software rendering.
+Stage 3, third round: a fix to Undo during the send-off, and to when a press waits. Checked in headless Chromium
+with software rendering.
+
+## The export in `dist/` was not made by a build this round
+
+The package registry could not be reached from the machine used, so no dependency could be installed: `npm ci` failed,
+and `npm run build`, `npx tsc --noEmit` and the import part of the source check did not run on this round's source.
+The bundle is the previous round's build with this round's changes to `index.ts` and `press.ts` written into it by
+hand. Its name, `index-BHMcJGoq-patched.js`, says so. To replace it with a real build, run `npm ci` and `npm run build`.
 
 ## Commands and results
 
+This round, on the export in `dist/`:
+
 | Check | Result |
 | --- | --- |
-| `npm run build` | Passed. Source check clean (20 files), no build errors. |
-| `npx tsc --noEmit` | Passed, no errors. |
-| Full game at 1280x720 by keyboard, by mouse without capture, by controller, and by keyboard with reduced motion | Passed, all four. |
-| Full game by touch at 390x844, 390x700, 844x390 and 320x568 | Passed, all four. |
-| Each reported defect, run on the earlier export and on this one | All twelve appeared on the earlier export, and none on this one. |
-| Quality changed in Settings from a saved Low, Medium and High start | Medium and High always have one shadow-casting light, Low none. |
-| Saved run through a page that frames the game | A good value offers its lock and carries on. Four broken values are ignored. |
-| Design probe (`taste.mjs`) at 320, 390 and 1440 | 15 of 16 passed. |
+| `npm ci` | Failed: the registry was unreachable. |
+| `npm run build`, `npx tsc --noEmit` | Not run, for that reason. Both passed on the round before. |
+| Syntax of all 19 TypeScript files, with Node's own TypeScript reader | Passed. It does not check types. |
+| `press.ts` against the same code in the export, 600,000 random frames | Same answer on every frame. |
+| Lock 1 solved, Restart, Undo, on the earlier export | Stuck on lock 1; Sail then stops the game with an error. |
+| The same on this export, also with reduced motion | Sent off again, lock 2 opens, 1,000 points. |
+| Undo during the second send-off, and Restart and Undo twice in a row | The state before the last Sail comes back; the lock counts once. |
+| Full game at 1280x720 by keyboard, controller and mouse without capture, and by touch at 390x844 and 844x390 | Passed, all five, with Restart and Undo in the send-off of every lock. |
+| Frames from pressing F to the turn, after picking with D | 0. It was 12 on the earlier export. |
+| Design probe (`taste.mjs`) at 320, 390 and 1440 | 15 of 16 passed. The one that failed is the kit's title panel, below. |
+
+The round before, on a real build of its source, and not repeated: full games at 390x700 and 320x568 and with reduced
+motion, the quality settings, the saved run in a framed page, and the overlay against the kit's own pieces 136 times a
+game. Nothing that draws, lights or lays out the game has changed since.
 
 Each full game solves all eight locks in the fewest moves and ends as won with 8,000 points and full progress. It
-checks that every move counts once, that a move in locks 2 to 8 can be undone and made again, and, 136 times a
-game, that the overlay draws nothing over or under the kit's goal, counters, notice, bar, buttons or pause and
-that none of those leaves the view.
+checks that every move counts once and that the last sail of each lock can be undone and made again.
 
 How the runs were driven: frames were stepped by the test and 3D drawing was off except for screenshots, because the
-machine has no GPU. Keyboard and mouse input came from the browser. Touch and controller input was synthetic.
+machine has no GPU. This round all input was synthetic events inside the page, on every device.
 Stage 3's first round also measured the sound in real time for about 25 seconds: never silent once play began, peak
 0.22 of full scale. The sounds themselves have not changed since.
 
@@ -250,12 +266,20 @@ ships with. The game's own work and three.js together take about 0.5 ms of proce
 | Medium | Sail could move the boat that was not marked | It moves only the marked one (`index.ts`, `setSail`) |
 | Medium | Shadows stayed off after a start in Low | The light follows the setting (`tower.ts`, `relight`) |
 | Medium | A screen reader never heard the water or the gate | The notice says them (`words.ts`, `standing`) |
+| High | Undo after a Restart in the send-off left a solved lock in play, and Sail then stopped the game | A solved lock brought back by Undo is sent off again (`index.ts`, `undo` and `travel`) |
 | Low | An uncaptured mouse drag turned the valve | A press waits to see whether it is a drag (`press.ts`) |
+| Low | That wait also held back F, and repeated clicks | It ends once keys pick the arrow or the mouse is known to be captured (`press.ts`) |
+| Low | A drag just after a pause, or after touch, could turn the valve | Neither counts as a sign that the mouse is captured (`press.ts`, `release`) |
 | Low | An empty chamber flickered between its bed and a film of water | Water under a thirtieth of a unit deep is not drawn (`board.ts`, `update`) |
 | Low | The end screen spoke of one boat after a lock with two | It says both (`index.ts`) |
 
 ## Limitations
 
+- The export was patched by hand this round, and this round's source has not been through the type checker. See above.
+- Until an arrow has been picked with keys or the mouse has moved the view, F still acts on release or after 0.2 s: the
+  kit reports F and the mouse button as the same thing. This is so for the first two turns of lock 1.
+- A player who picks with keys and then drags with the mouse uncaptured turns the valve on the first drag. Undo takes it
+  back, and later drags do not turn it.
 - No player has tried the locks yet. Their order rests on the figures in the table, not on play by people.
 - Thirty frames a second on a mid-range laptop is expected from the comparison above, not measured. The kit also lowers
   the resolution by itself where a machine falls behind.

@@ -34,6 +34,8 @@ type Stage = 'play' | 'leaving' | 'done';
 
 const LINGER = 1.3; // seconds the solved lock stays in view before the canal moves on. Its last sail can still be undone.
 const TRAVEL = 2.6;
+/** How far from its berth a boat may be when the canal carries it on. */
+const ASTRAY = 0.5;
 const FAREWELL = 4.8;
 const PERFECT = 1000;
 const PER_EXTRA_MOVE = 40;
@@ -116,6 +118,7 @@ function setup(kit: Kit): Game {
   let leakSeen = false;
   let news = ''; // something new that a move brought, told in place of the heights
   let device: InputState['device'] = 'keyboard';
+  let stepped = false; // play moved on since the last picture
 
   let solved = 0;
   let score = 0;
@@ -378,7 +381,9 @@ function setup(kit: Kit): Game {
     choose();
     board.ripple();
     sound.undo();
-    report('Move undone. ');
+    // Undoing a restart can bring back a lock already solved. It is sent off again, and only then counts.
+    if (isSolved(level(), play.state)) solve();
+    else report('Move undone. ');
   };
 
   /** At the first lock of a new run, before any move: back to the furthest lock of an earlier one. */
@@ -434,6 +439,9 @@ function setup(kit: Kit): Game {
     return true;
   };
 
+  /** A boat still has a way to go to where the rules say it is, as when Undo brings back a lock restarted after it was solved. */
+  const adrift = (): boolean => play.state.boats.some((_place, boat) => Math.abs(board.berth(play.state, boat) - shipOf(boat).x) > ASTRAY);
+
   /** Every boat glides to where the rules say it is. */
   const steer = (dt: number): void => eachBoat((ship, boat) => {
     const goal = board.berth(play.state, boat);
@@ -474,6 +482,7 @@ function setup(kit: Kit): Game {
   /** The canal carries the view on to the next lock. The boat stays in sight; the lock slides out and the next slides in. */
   const travel = (dt: number): void => {
     elapsed += dt;
+    if (!credited && elapsed >= LINGER && adrift()) elapsed = LINGER - dt; // the canal waits for the boats
     if (elapsed < LINGER) { slide = 0; steer(dt); return; }
     if (!credited) credit();
     const t = ease((elapsed - LINGER) / TRAVEL);
@@ -633,6 +642,7 @@ function setup(kit: Kit): Game {
 
     update(dt, input) {
       time += dt;
+      stepped = true;
       device = input.device;
       hear(dt);
       if (stage === 'play') {
@@ -707,6 +717,9 @@ function setup(kit: Kit): Game {
     },
 
     render(renderer) {
+      // A picture with no step of play before it: paused, or on the title or end screen.
+      if (!stepped) press.release();
+      stepped = false;
       tower.relight(kit.quality);
       if (kit.quality === 'low') {
         renderer.render(scene, view.camera);
