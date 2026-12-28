@@ -1,13 +1,17 @@
 // The clock tower the lock stands in: wall, bench, clock, wheels and lamps.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
+import { buildAir } from './air';
+import { Batch, grain } from './batch';
 import { BENCH } from './board';
 import type { Materials } from './materials';
-import { clockTexture } from './textures';
+import { ceilingTexture, clockTexture } from './textures';
 
 export interface Tower {
   /** Where the clock hangs and how big it is, so it suits a wide view and a tall one. */
   hang(y: number, scale: number): void;
+  /** Keeps the head of the view in shadow, whatever its height, so the words there stay clear. */
+  shade(head: number): void;
   /** Hour the short hand points at, in locks opened. */
   strike(hour: number): void;
   setHour(hour: number): void;
@@ -15,6 +19,8 @@ export interface Tower {
 }
 
 const WALL_Z = -5;
+/** How far back the shadow under the ceiling hangs: before the wheels, behind the lock. */
+export const SHADE_Z = -2;
 /** From the middle of the clock to the outside of its frame, at scale 1. */
 export const CLOCK_REACH = 2.95;
 
@@ -57,21 +63,38 @@ export function buildTower(kit: Kit, scene: THREE.Scene, materials: Materials): 
 
   const wall = add(new THREE.PlaneGeometry(76, 76), materials.wall, 0, 8, WALL_Z);
   wall.castShadow = false;
-  // The bench, and the cabinet under it.
-  const slab = new THREE.BoxGeometry(70, 0.42, 8.2);
-  const slabUv = slab.getAttribute('uv');
-  for (let i = 0; i < slabUv.count; i += 1) slabUv.setXY(i, slabUv.getX(i) * 9, slabUv.getY(i) * 1.1);
-  add(slab, materials.wood, 0, BENCH - 0.21, -1.2);
-  const frontUv = new THREE.PlaneGeometry(70, 24);
-  const uv = frontUv.getAttribute('uv');
-  for (let i = 0; i < uv.count; i += 1) uv.setXY(i, uv.getX(i) * 12, uv.getY(i) * 5);
+  // The bench, and the panelled cabinet under it.
+  const joinery = new Batch();
   const cabinet = materials.wood.clone();
-  cabinet.color.set(0x7d6a5c);
-  add(frontUv, cabinet, 0, BENCH - 12.4, 2.4);
-  const strip = new THREE.BoxGeometry(70, 0.09, 0.08);
-  add(strip, materials.brass, 0, BENCH - 0.5, 2.46);
-  add(strip, materials.brass, 0, BENCH - 5.2, 2.46);
-  for (let i = -6; i <= 6; i += 1) add(new THREE.BoxGeometry(0.2, 4.6, 0.1), materials.brass, i * 4.4 + 2.2, BENCH - 2.85, 2.44);
+  cabinet.color.set(0x84705f);
+  const panels = materials.wood.clone();
+  panels.color.set(0xa8937f);
+  const board = (material: THREE.Material, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): void => joinery.bar(material, x0, x1, y0, y1, z0, z1, 0.16, 0.3, false);
+  board(materials.wood, -36, 36, BENCH - 0.42, BENCH, -5.3, 2.9);
+  board(cabinet, -36, 36, BENCH - 24, BENCH - 0.42, 2, 2.4);
+  joinery.bar(materials.brass, -36, 36, BENCH - 0.55, BENCH - 0.45, 2.42, 2.52);
+  for (let row = 0; row < 3; row += 1) {
+    const top = BENCH - 0.9 - row * 4.9;
+    joinery.bar(materials.brass, -36, 36, top - 4.72, top - 4.63, 2.4, 2.49, 0.31, 0.83, false);
+    for (let i = -7; i <= 7; i += 1) {
+      const x = i * 4.4;
+      joinery.bar(materials.brass, x + 2.12, x + 2.28, top - 4.55, top + 0.22, 2.38, 2.5, 0.31, 0.83, false);
+      // A drawer over a door, each a raised panel with a knob.
+      board(cabinet, x - 1.95, x + 1.95, top - 1.25, top, 2.38, 2.52);
+      board(panels, x - 1.72, x + 1.72, top - 1.06, top - 0.19, 2.5, 2.58);
+      board(cabinet, x - 1.95, x + 1.95, top - 4.42, top - 1.45, 2.38, 2.52);
+      board(panels, x - 1.66, x + 1.66, top - 4.12, top - 1.75, 2.5, 2.58);
+      joinery.add(materials.brass, new THREE.SphereGeometry(0.13, 12, 8).translate(x, top - 0.62, 2.68));
+      joinery.add(materials.brass, new THREE.SphereGeometry(0.11, 12, 8).translate(x + 1.44, top - 2.9, 2.68));
+    }
+  }
+  // Pipes along the wall, and a ledge where it meets the bench.
+  for (const [y, r] of [[-0.9, 0.12], [-0.45, 0.07]]) {
+    joinery.add(materials.iron, grain(new THREE.CylinderGeometry(r, r, 72, 12).rotateZ(Math.PI / 2), 0.31, 0.83).translate(0, y, WALL_Z + 0.35));
+    for (let i = -12; i <= 12; i += 1) joinery.add(materials.brass, new THREE.CylinderGeometry(r + 0.04, r + 0.04, 0.14, 14).rotateZ(Math.PI / 2).translate(i * 2.9 + 1, y, WALL_Z + 0.35));
+  }
+  joinery.bar(materials.stone, -36, 36, BENCH, BENCH + 0.32, WALL_Z, WALL_Z + 0.5, 0.3, 0.3);
+  joinery.build(scene, false);
 
   // The clock.
   const clock = new THREE.Group();
@@ -105,11 +128,11 @@ export function buildTower(kit: Kit, scene: THREE.Scene, materials: Materials): 
     wheels.push({ mesh, rate });
   };
   wheel(-5.3, 5.1, 0.35, 24, 5, 0.2, materials.brass);
-  wheel(-7.55, 6.75, 0.35, 14, 4, -0.343, materials.iron);
-  wheel(-7.9, 3.1, 0.3, 24, 6, -0.2, materials.iron);
+  wheel(-7.55, 6.75, 0.5, 14, 4, -0.343, materials.iron);
+  wheel(-7.9, 3.1, 0.5, 24, 6, -0.2, materials.iron);
   wheel(5.4, 5.4, 0.35, 28, 6, -0.17, materials.brass);
-  wheel(8, 3.75, 0.3, 14, 4, 0.34, materials.brass);
-  wheel(8.4, 6.7, 0.35, 18, 5, 0.264, materials.iron);
+  wheel(8, 3.75, 0.5, 14, 4, 0.34, materials.brass);
+  wheel(8.4, 6.7, 0.5, 18, 5, 0.264, materials.iron);
   wheel(-2.4, 13.4, 0.35, 32, 6, 0.15, materials.brass);
   wheel(1.5, 14.9, 0.35, 24, 5, -0.2, materials.iron);
   wheel(3.4, 12, 0.3, 14, 4, 0.343, materials.brass);
@@ -121,9 +144,9 @@ export function buildTower(kit: Kit, scene: THREE.Scene, materials: Materials): 
   enamel.color.set(0x1f4a44);
   enamel.side = THREE.DoubleSide;
   for (const x of [-7.4, 7.4]) {
-    add(new THREE.CylinderGeometry(0.03, 0.03, 20, 8), materials.iron, x, 16.6, -2.2);
-    add(shade, enamel, x, 6.5, -2.2);
-    add(new THREE.SphereGeometry(0.17, 16, 12), bulb, x, 6.28, -2.2);
+    add(new THREE.CylinderGeometry(0.03, 0.03, 20, 8), materials.iron, x, 18, -2.2);
+    add(shade, enamel, x, 7.9, -2.2);
+    add(new THREE.SphereGeometry(0.17, 16, 12), bulb, x, 7.68, -2.2);
     const light = new THREE.PointLight(0xffb469, 15, 16, 1.7);
     light.position.set(x, 5.9, 0.2);
     scene.add(light);
@@ -146,19 +169,29 @@ export function buildTower(kit: Kit, scene: THREE.Scene, materials: Materials): 
   scene.add(key, key.target);
   const fill = new THREE.DirectionalLight(0x7fb6cc, 0.7);
   fill.position.set(8, 3, 10);
-  scene.add(fill, new THREE.HemisphereLight(0x9a8672, 0x20160e, 0.55));
+  scene.add(fill, new THREE.HemisphereLight(0xa8937e, 0x2c1e14, 0.75));
+
+  const gloom = new THREE.Mesh(new THREE.PlaneGeometry(76, 3.4).translate(0, -1.7, 0), new THREE.MeshStandardMaterial({ color: 0x0b0806, alphaMap: ceilingTexture(kit), transparent: true, opacity: 0.86, roughness: 1, envMapIntensity: 0, depthWrite: false, fog: false }));
+  gloom.position.z = SHADE_Z;
+  gloom.renderOrder = 1;
+  scene.add(gloom);
 
   // The day goes by as the locks open: gold afternoon light at first, dusk by the last.
   const noon = new THREE.Color(0xffe2b8);
-  const dusk = new THREE.Color(0xff9a5c);
+  const dusk = new THREE.Color(0xffb384);
   let hour = 0;
   let shownHour = 0;
   let ring = 0;
+  let spin = 0;
+  const air = buildAir(kit, scene, materials, WALL_Z);
+  const haze = new THREE.Color(0x2e2015);
+  const night = new THREE.Color(0x1d1722);
   return {
     hang(y, scale) {
       clock.position.y = y;
       clock.scale.setScalar(scale);
     },
+    shade(head) { gloom.position.y = head + 0.05; },
     strike(next) { hour = next; ring = 1; },
     setHour(next) { hour = next; shownHour = next; ring = 0; },
     update(dt, time, still) {
@@ -169,13 +202,16 @@ export function buildTower(kit: Kit, scene: THREE.Scene, materials: Materials): 
       ring *= Math.exp(-dt * 0.9);
       const late = Math.min(1, shownHour / 8);
       key.color.copy(noon).lerp(dusk, late);
-      key.intensity = 2.1 - late * 0.75;
+      key.intensity = 2.5 - late * 0.45;
       fill.intensity = 0.7 + late * 0.45;
       opal.emissiveIntensity = 0.62 + late * 0.12 + (still ? 0 : ring * 0.5);
+      if (scene.fog) scene.fog.color.copy(haze).lerp(night, late);
+      air.update(dt, time, late, still);
       if (still) return;
+      spin += dt * ring * ring * 9; // the works run on for a moment after each lock
       // Clockwork moves in beats: most of each second at rest, then one tooth on.
       const beat = Math.floor(time) + Math.min(1, (time % 1) * 5);
-      for (const { mesh, rate } of wheels) mesh.rotation.z = beat * rate;
+      for (const { mesh, rate } of wheels) mesh.rotation.z = (beat + spin) * rate;
     },
   };
 }

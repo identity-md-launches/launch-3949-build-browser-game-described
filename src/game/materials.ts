@@ -1,10 +1,13 @@
 // One set of materials for the whole tower, and the room they reflect.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
-import { gaugeTexture, metalSurface, rippleNormals, stoneSurface, woodSurface } from './textures';
+import { blobTexture, gaugeTexture, glassTexture, metalSurface, rippleNormals, stoneSurface, woodSurface } from './textures';
+import { WaterRoom } from './water';
 
 /** The highest mark any chamber has. */
 export const MARKS = 6;
+/** The most stretches of water a lock has: two canals and its chambers. */
+const MOST_WATERS = 8;
 
 export interface Materials {
   readonly brass: THREE.MeshStandardMaterial;
@@ -16,11 +19,14 @@ export interface Materials {
   readonly stone: THREE.MeshStandardMaterial;
   readonly gauge: THREE.MeshStandardMaterial;
   readonly glass: THREE.MeshStandardMaterial;
-  readonly water: THREE.MeshStandardMaterial;
-  readonly skin: THREE.MeshStandardMaterial;
-  readonly brim: THREE.MeshStandardMaterial;
+  /** The water standing in a pipe. */
+  readonly pipe: THREE.MeshStandardMaterial;
+  /** Water for the canals and chambers of the lock on the bench. */
+  readonly water: WaterRoom;
   readonly drop: THREE.MeshStandardMaterial;
   readonly ghost: THREE.MeshStandardMaterial;
+  /** The dark patch under whatever stands on the bench. */
+  readonly under: THREE.MeshStandardMaterial;
   /** Moves the ripples. */
   readonly ripples: THREE.CanvasTexture;
 }
@@ -37,11 +43,14 @@ export function reflections(kit: Kit): THREE.Texture {
     mesh.lookAt(0, 0, 0);
     room.add(mesh);
   };
-  panel(-7, 7, 6, 4, 4, 0xffb765, 9);
-  panel(8, 6, 5, 3, 5, 0xffa04e, 6);
-  panel(0, 10, 2, 12, 3, 0xffd9a0, 2);
-  panel(0, 2, 12, 16, 5, 0x3f6f86, 1.1);
-  panel(0, -7, 4, 20, 8, 0x3a2412, 1);
+  panel(-7, 7, 6, 4, 4, 0xffc178, 11);
+  panel(8, 6, 5, 3, 5, 0xffae62, 8);
+  panel(0, 10, 2, 12, 3, 0xffd9a0, 3.2);
+  // Two tall windows behind the player, one of them cool.
+  panel(-5, 3, 12, 2.6, 7, 0xffe2b4, 3.4);
+  panel(5, 3, 12, 2.6, 7, 0x8fc4d8, 2.6);
+  panel(0, 0, 13, 22, 3, 0x5a4634, 1.6);
+  panel(0, -7, 4, 20, 8, 0x5a3418, 1.3);
   const generator = new THREE.PMREMGenerator(kit.renderer);
   const texture = generator.fromScene(room, 0.04).texture;
   generator.dispose();
@@ -60,20 +69,20 @@ export function createMaterials(kit: Kit): Materials {
   ripples.repeat.set(1.2, 0.8);
   const solid = (options: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial(options);
   return {
-    brass: solid({ color: 0xc98f42, map: metal.map, bumpMap: metal.relief, bumpScale: 0.6, metalness: 0.95, roughness: 0.34 }),
-    iron: solid({ color: 0x4a4a4c, map: metal.map, bumpMap: metal.relief, bumpScale: 0.8, metalness: 0.8, roughness: 0.55 }),
+    brass: solid({ color: 0xe3a955, map: metal.map, bumpMap: metal.relief, bumpScale: 0.35, metalness: 0.92, roughness: 0.36 }),
+    iron: solid({ color: 0x5b6064, map: metal.map, bumpMap: metal.relief, bumpScale: 0.45, metalness: 0.75, roughness: 0.5 }),
     paint: solid({ color: 0x9c3324, map: metal.map, bumpMap: metal.relief, bumpScale: 0.4, metalness: 0.15, roughness: 0.45 }),
     enamel: solid({ color: 0xfff0d2, map: metal.map, bumpMap: metal.relief, bumpScale: 0.3, roughness: 0.4 }),
     wood: solid({ color: 0xffffff, map: oak.map, bumpMap: oak.relief, bumpScale: 1.2, roughness: 0.62 }),
     wall: solid({ color: 0x8a7a6c, map: wallMap, bumpMap: wallRelief, bumpScale: 2, roughness: 0.94 }),
     stone: solid({ color: 0xb9aa97, map: blocks.map, bumpMap: blocks.relief, bumpScale: 1.2, roughness: 0.9 }),
     gauge: solid({ color: 0xffffff, map: gaugeTexture(kit, MARKS), roughness: 0.55, metalness: 0.1 }),
-    glass: solid({ color: 0xcfeaea, transparent: true, opacity: 0.09, roughness: 0.04, metalness: 0.1, depthWrite: false }),
-    water: solid({ color: 0x1b98a4, emissive: 0x0a4550, emissiveIntensity: 0.75, transparent: true, opacity: 0.66, roughness: 0.12, normalMap: ripples, depthWrite: false }),
-    skin: solid({ color: 0x62d0d0, emissive: 0x11636c, emissiveIntensity: 0.6, transparent: true, opacity: 0.82, roughness: 0.08, normalMap: ripples, depthWrite: false }),
-    brim: solid({ color: 0xc9fbf4, emissive: 0x8af0e6, emissiveIntensity: 0.75, roughness: 0.3 }),
-    drop: solid({ color: 0xbdfaf2, emissive: 0x6be8e0, emissiveIntensity: 1.3, roughness: 0.2 }),
+    glass: solid({ color: 0xffffff, map: glassTexture(kit), emissive: 0x9fd8d4, emissiveIntensity: 0.12, transparent: true, roughness: 0.05, metalness: 0.1, depthWrite: false }),
+    pipe: solid({ color: 0x1fa3ad, emissive: 0x0b5560, emissiveIntensity: 0.9, transparent: true, opacity: 0.72, roughness: 0.12, normalMap: ripples, depthWrite: false }),
+    water: new WaterRoom(MOST_WATERS, ripples),
+    drop: solid({ color: 0xbdfaf2, normalMap: ripples, emissive: 0x6be8e0, emissiveIntensity: 1.3, roughness: 0.2 }),
     ghost: solid({ color: 0xffd58a, emissive: 0xffa632, emissiveIntensity: 1.1, roughness: 0.4 }),
+    under: solid({ color: 0x050302, alphaMap: blobTexture(kit), transparent: true, opacity: 0.8, roughness: 1, envMapIntensity: 0, depthWrite: false }),
     ripples,
   };
 }

@@ -1,7 +1,7 @@
 // The camera: fixed, side-on, a little above the lock. It frames the whole lock
 // inside whatever part of the view the kit leaves free, in any shape of view.
 import * as THREE from 'three';
-import type { HudLayout } from '../platform/kit/types';
+import type { HudLayout, Rect } from '../platform/kit/types';
 import { HIGH, LOW } from './board';
 
 /** Height of the strip under the lock kept for the key prompts, in view pixels. */
@@ -43,8 +43,7 @@ export class View {
     return this.height / 2 / Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / this.frame.scale;
   }
 
-  update(dt: number, layout: HudLayout, boardWidth: number, fog: THREE.Fog): void {
-    const { free } = layout;
+  update(dt: number, layout: HudLayout, free: Rect, boardWidth: number, fog: THREE.Fog): void {
     this.width = layout.width;
     this.height = layout.height;
     const margin = layout.shape === 'upright' ? 8 : 20;

@@ -1,8 +1,8 @@
 # Tide Clock: design and validation
 
 A canal lock puzzle in a brass and glass clock tower, built on the Tokies game template. This is
-stage 2 of 3: the full set of eight locks, one-way gates, a leak, a second boat, score, and advice
-the player can ask for. The game is plain
+the finished game, stage 3 of 3: eight locks, one-way gates, a leak, a second boat, score, advice
+the player can ask for, and the full look and sound. The game is plain
 TypeScript in `src/game`. The kit in `src/platform` is protected and owns the renderer, the input, the
 menus and their look.
 
@@ -23,15 +23,16 @@ the `<head>` of `dist/index.html`: title, icon, description, `og:type`, `og:titl
 ## Overview
 
 The player looks straight at a workbench. On it stands a lock: glass chambers in brass frames, with a
-canal running in from the left and out to the right. Behind it are a lit clock and slow gears.
+canal running in from the left and out to the right. Behind it are a lit clock, slow gears, and arched
+windows on a sky that ages with the day. Behind the title, lock 1 works itself, so the game is seen before it is played.
 
 - One picture, one job. The lock is always whole, centred and the brightest thing at rest.
 - Every fact is shown twice: water by its height and by a number, a gate by its signal arm and by
   its lamp, the chosen arrow by its size and by its glow. Colour never carries a fact alone.
 - The result of a turn is drawn before it is made, as dashed lines at the new heights.
-- The hour hand moves on one hour for each lock opened, and the light goes from afternoon to dusk.
-- Every move answers at once: the arrow jumps, the wheel turns, the filling chamber's edge lights up,
-  drops fly and a lamp flares. A refusal lights the chamber or gate that caused it red, with a reason in words.
+- The hour hand moves on one hour for each lock opened. The light, the sky, the haze and the light shafts go from afternoon to dusk, and lamps come on in the town outside.
+- Every move answers at once: the arrow jumps, the wheel turns and lets off steam, bubbles climb in the filling
+  chamber, its edge lights up, drops fly and a lamp flares. A refusal lights the chamber or gate that caused it red, with a reason in words.
 
 ## The locks
 
@@ -73,9 +74,12 @@ Contrast calculated from these values, with the plate blended over white, water 
 15.6, accent 8.0 to 10.2, green 10.8 to 13.7, leak blue 10.3 over white and 12.0 over water. A key that does nothing at the moment is drawn at 55 percent:
 4.9 over water, 5.3 over oak, 4.1 in the worst case, over white.
 
-World colours are in `createMaterials` in `src/game/materials.ts`: brass `#c98f42`, valve red `#9c3324`,
-water `#1b98a4`, its lit edge `#c9fbf4`, dashed preview `#ffd58a`. The player's boat is cream with a
-red flag, the second boat teal with a gold one (`fleet` in `index.ts`).
+The key light goes from `#ffe2b8` to `#ffb384`, the haze from `#2e2015` to `#1d1722` (`tower.ts`).
+
+World colours are in `createMaterials` in `src/game/materials.ts`: brass `#e3a955`, iron `#5b6064`, valve red
+`#9c3324`, dashed preview `#ffd58a`. Water is in `src/game/water.ts`: body `#1fa3ad`, its lit edge `#c9fbf4`. A
+chosen arrow is gold `#e8b566`, or red `#a8321f` when the turn is not allowed. The player's boat is cream with a
+red flag and a skipper in a yellow coat; the second is teal with a gold flag and a red coat (`fleet` in `index.ts`).
 
 ## Typography
 
@@ -94,6 +98,7 @@ stands under one of the kit's pieces. The camera is fixed, 30 degrees wide and 0
 | Wide | Key prompts sit in a 40 px strip under the lock. The clock rises behind the glass. |
 | Upright phone | The lock fills the width, less 8 px each side, and the whole clock hangs above it where there is room. |
 | Phone on its side | The lock keeps to the height above the buttons, and the canals run to both edges. |
+| Title and end screens | The lock stands beside the kit's panel, or below it upright with the clock above (`besidePanel` in `index.ts`). |
 | Touch, any shape | No key prompts, because the kit's buttons name the actions. |
 
 - Where the lock's name would reach over the clock, the clock hangs lower and at 80 percent.
@@ -103,8 +108,16 @@ stands under one of the kit's pieces. The camera is fixed, 30 degrees wide and 0
 
 ## Elevation & Depth
 
-Depth is real: one shadow-casting light, two lamps, the clock, each boat's lantern, one lamp that flares with each move, haze behind the lock,
-and a bloom pass that is skipped at low quality. The overlay has no shadows, only a plate and a 1.5 px edge.
+Depth is real: one shadow-casting light, a cool fill, two lamps, the clock, each boat's lantern and one lamp that
+flares with each move. Haze, light shafts and drifting dust stand behind the lock, never before it.
+
+- Every surface is a lit material with its own roughness and a generated colour, bump or normal texture. Grain is
+  laid on in world units (`grain` in `batch.ts`), so a long rail and a short post match.
+- Everything reflects one room made in code, set as `scene.environment` (`reflections` in `materials.ts`).
+- What stands on the bench casts a shadow and has a dark patch under it, so it still sits at low quality.
+- A shadow hangs under the ceiling at whatever height the view ends, behind the kit's goal and counters.
+- Bright things glow through a bloom pass. Low quality skips it, starts with fewer motes and halves each spray.
+- The overlay has no shadows, only a plate and a 1.5 px edge.
 
 ## Shapes
 
@@ -119,13 +132,16 @@ no-entry sign where the other arrow would be. The leak's count is a row of drops
 | Rules | `rules.ts` | Pure numbers, with the leak counted in moves, never seconds. `turnValve` and `sail` return the next state or the reason they refuse. `LockPlay` keeps the history. |
 | Locks | `levels.ts` | Data only. Each lock starts at the height the last one ended, so the canal is continuous. |
 | Board | `board.ts` | Builds any `Level`: water, gates, signals, pipes, valves, previews. |
-| Boats, tower | `boat.ts`, `tower.ts` | Each boat glides to where the rules say it is. |
-| Effects | `effects.ts` | One pool of drops and one lamp for every splash and flash. |
+| Batch | `batch.ts` | Joins everything that does not move into one mesh for each material. |
+| Water | `water.ts` | Waves, depth and moving light, in a small shader on lit materials. Made once and lent to each lock. |
+| Boats | `boat.ts` | Each glides to where the rules say it is. Its skipper looks about, waves when called and cheers when out. |
+| Tower, air | `tower.ts`, `air.ts` | Bench, clock, gears and lamps; windows, sky, light shafts and dust. |
+| Effects | `effects.ts` | A pool of drops, a pool of soft glows and one lamp for every splash, bubble, puff, spark and flash. |
 | Skipper | `skipper.ts` | Searches ahead a little each frame. Says how many moves are left, or how many to undo when there is no way out. |
 | Arrow picker | `cursor.ts` | Stick, held key and drag all step along the same row of arrows. A one-way pipe has only one. |
 | Overlay | `overlay.ts` | Heights, equal signs, leak count, mark over the chosen boat, key prompts. |
 | Kit display | `readOut` in `index.ts` | Lock number and goal, gates passed, moves, fewest moves, score. |
-| Sound | `audio.ts` | Water bed, chord, clock tick, and one sound for each action. |
+| Sound | `audio.ts` | A bed of water, a chord that changes every four seconds, a clock tick and a music box in time with it; a second part joins from lock 3. Rushing water and the boat's engine follow what moves. One sound for each action, a bell for each lock opened, and a run up the scale at the end. |
 
 | Action | Keyboard and mouse | Controller | Touch |
 | --- | --- | --- | --- |
@@ -142,14 +158,15 @@ moves. If only the other boat's gate is open, Sail moves that one.
 A restart can itself be undone. A move the lock does not allow is not counted; the game says why and
 what to do instead.
 
-Reduced motion removes the rocking, the ripples, the pulsing arrow, the drops, the flashes and the travel
-between locks. The water's edge still brightens, more softly.
+Reduced motion removes the waves, the rocking, the pulsing arrow, the drops, steam, sparks and flashes, the drifting
+dust and sky, the lock that works itself behind the title, and the travel between locks. The water's edge still brightens, more softly.
 
 ## Do's and Don'ts
 
 - Do add a lock as data in `levels.ts`, start it at the height the last one ended, set `par` from a search and write the solving moves beside it.
 - Do place anything new on the overlay from `kit.hud.layout()`.
 - Do keep green for "equal and open" only.
+- Do put anything that never moves by itself through `Batch`, so a lock stays under about 260 draws a frame.
 - Don't put anything in front of the canal above the waterline: it hides the boat.
 - Don't use action names longer than "Restart", or two long ones: on an upright phone they push the buttons over
   the notice. This is why the button says "Call" and the key prompt "Call boat".
@@ -158,65 +175,77 @@ between locks. The water's edge still brightens, more softly.
 
 # Validation
 
-Stage 2, checked on the final source and its export, in headless Chromium with software rendering.
+Stage 3, checked on the final source and the export in `dist/`, in headless Chromium with software rendering.
 
 ## Commands and results
 
 | Check | Result |
 | --- | --- |
-| `npm run build` | Passed. Source check clean (15 files), no build errors. |
+| `npm run build` | Passed. Source check clean (18 files), no build errors. |
 | `npx tsc --noEmit` | Passed, no errors. |
-| Search of every reachable position of all eight locks | The fewest moves match `par`, and the moves written in each comment solve the lock in that number. |
-| 300 random runs of the rules for each lock | Water is never gained or lost and never leaves a chamber's range, no boat runs aground or shares a chamber, undo returns every earlier position back to the start, restart returns the first one. |
-| Full game by keyboard | 145 of 145 checks passed. |
-| Full game by touch at 390x844, by controller, and with reduced motion | Passed: 14, 14 and 10 checks. |
+| Full game by keyboard, by touch at 390x844 and by controller, on `dist/` | Passed: 282 of 282 checks each. |
+| Full game by mouse, and by keyboard with reduced motion | Passed: 282 of 282 checks each, on the build before the last change, which only adjusted two dusk light values. |
+| Sound, played in real time for about 25 seconds | Never silent once play began, quietest moment included. Highest peak 0.22 of full scale, so nothing clips. |
 | Design probe (`taste.mjs`) at 320, 390 and 1440 | 15 of 16 passed. |
 
-The keyboard run also checked these, most of them in every lock:
+Each full game solves all eight locks in the fewest moves, and in every lock also checks that:
 
-- The lock number, the goal, the moves and the fewest moves are on screen.
-- Undo takes back one move at a time to the start, and then says there is nothing left to undo.
-- Restart puts the lock back, and the skipper's count then equals the fewest moves.
-- In lock 3, after a wrong turn, the skipper says how many moves to undo, and that number is right.
-- A shut gate and a boat stuck behind the other are refused with a reason. Call changes boats.
-- A minute of doing nothing changes nothing, and keys pressed between locks do nothing.
-- The last lock ends the game as won with 8,000 points, and Play again starts at lock 1.
+- the overlay draws nothing under or over the kit's goal, counters, notice, bar, buttons or pause, and nothing on the
+  edge of the view (measured on the overlay's pixels);
+- a shut gate is refused without counting a move, and undo returns the lock to its start;
+- each arrow can be picked and each move counts once.
 
-How the runs were driven:
+It ends as won with 8,000 points and full progress, and Play again starts at lock 1. The rules and the locks have not
+changed since stage 2, where a search of every position confirmed the fewest moves.
 
-- Frames were stepped by the test, and 3D drawing was off except for screenshots, because the machine has no GPU.
-- Keyboard, touch and controller input was synthetic, sent to the kit's own listeners.
-- The probe also ran with 3D drawing off and fewer frames. It measures the page's text and controls.
-- The console showed only three.js's notice that the kit's shadow type has been renamed, and the software
-  renderer's own notes about reading the picture back.
+How the runs were driven: frames were stepped by the test and 3D drawing was off except for screenshots, because the
+machine has no GPU. Input was synthetic, sent to the kit's own listeners or its controller reading. The probe ran on a
+copy of the export with 3D drawing off and fewer frames; it measures the page's text and controls. The console showed
+only three.js's notice that the kit's shadow type has been renamed.
+
+## Drawing cost
+
+Measured at 1280x720, high quality. No frame rate on a real graphics card was measured.
+
+| | Draws a frame | Triangles a frame | Software render |
+| --- | --- | --- | --- |
+| This game | 195 to 260 | 167,000 to 202,000 | about 345 ms |
+| Stage 2 of this game | about 450 | 90,000 | about 250 ms |
+| The kit's sample game | not counted | not counted | about 535 ms |
+
+The software figure is only good for comparing: this game costs about a third less to draw than the sample the kit
+ships with. The game's own work and three.js together take about 0.5 ms of processor time a frame in lock 8.
 
 ## Better Interface review
 
 | Domain | Coverage |
 | --- | --- |
 | Accessibility | Checked: input on four devices, reduced motion through the whole game, facts not carried by colour alone (signs, drops, signal arms, words). Not verified: screen reader, 200 percent zoom. The board is drawn on canvas, so a screen reader gets only the kit's goal, counters and notices. |
-| Layout | Checked on screenshots at 320x568, 390x844, 844x390, 960x540 and 1280x720, with one and two boats. |
-| Writing | Checked: verbs on actions, one word for each thing, refusals that say what to do. |
+| Layout | Checked on screenshots at 320x568, 390x844, 844x390 and 1280x720: title, play with one and two boats, and at 390x844 and 1280x720 the end screen. |
+| Writing | Checked: title, tagline and briefing within the first-screen word budget, verbs on actions, refusals that say what to do. |
 | Typography | Checked: sizes and weights in source, heights and counts legible at 320 wide. |
-| Colors | Checked by calculation, above. Contrast on rendered pixels was not measured. |
-| UI | Checked: ready, idle, blocked, open, leaking and solved states. Menus belong to the kit. |
+| Colors | Overlay checked by calculation, above. Contrast of the kit's own text over the scene was looked at, not measured. |
+| UI | Checked: ready, idle, blocked, open, leaking, solved, travelling and finished states, and low quality. Menus belong to the kit. |
 
 | Severity | Finding | Fix |
 | --- | --- | --- |
-| High | On an upright phone a "Call boat" button widened the buttons over the notice | The action is "Call" (`index.ts`, `gameDefinition`) |
-| Medium | The mark over the chosen boat was lost against bright brass | It sits on a dark plate (`overlay.ts`, `pointer`) |
-| Medium | The goal ran over a gear lit almost to white | The two lamps are half as strong (`tower.ts`, `buildTower`) |
-| Medium | At 320 wide the leak's count touched the height above it | It always keeps clear of that number (`overlay.ts`, `leak`) |
+| Medium | On the title, the kit's panel covered the boat and half the lock | The lock is framed beside or below the panel (`index.ts`, `besidePanel`) |
+| Medium | A lamp and a lit gear stood behind the goal text | Lamps hang higher, and a shadow under the ceiling darkens the head of the view (`tower.ts`, `shade`) |
+| Medium | Texture stretched along every bar, so brass and iron looked like wood | Grain in world units, eased edges (`batch.ts`) |
+| Medium | An arrow that would be refused glowed pale, close to one that would work | It turns red (`board.ts`, `update`) |
+| Low | An empty chamber flickered between its bed and a film of water | Water under a thirtieth of a unit deep is not drawn (`board.ts`, `update`) |
+| Low | The end screen spoke of one boat after a lock with two | It says both (`index.ts`) |
 
 ## Limitations
 
 - No player has tried the locks yet. Their order rests on the figures in the table, not on play by people.
-- Frame rate on real hardware was not measured.
+- Thirty frames a second on a mid-range laptop is expected from the comparison above, not measured. The kit also lowers
+  the resolution by itself where a machine falls behind.
 - Not tried on a physical phone or controller, or in Safari or Firefox.
-- The new sounds were not listened to.
-- At 320 wide a long notice takes seven lines beside the buttons. It is readable and covers nothing.
+- The sound was measured, not listened to.
+- At 320 wide a long notice takes six lines beside the buttons. It is readable and covers nothing.
 - The one failed probe check is the kit's title panel, which has both a border and a shadow. It is protected.
-- `og:image` is a picture of lock 1 held inside the page, because the brief allows no image files. Most
+- `og:image` is a picture of lock 7 held inside the page, because the brief allows no image files. Most
   link previews need a real image address and will not show it.
 - `README.md` and `index.html` are unchanged, because the brief allows source changes only in `src/game`.
   The README covers install and build but still describes the template's sample game. The full steps are above.

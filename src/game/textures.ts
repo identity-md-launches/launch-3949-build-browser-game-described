@@ -101,8 +101,8 @@ export function metalSurface(kit: Kit): Surface {
   const lines = noise(size, 4, 64, 2, 5);
   const patch = noise(size, 3, 3, 4, 9);
   return {
-    map: paint(kit, size, true, (i) => mix([250, 246, 238], [150, 138, 118], Math.min(1, Math.max(0, patch[i] * 1.7 - 0.55)) * 0.8 + (lines[i] - 0.5) * 0.3)),
-    relief: paint(kit, size, false, (i) => grey(lines[i] * 0.6 + patch[i] * 0.4)),
+    map: paint(kit, size, true, (i) => mix([250, 246, 238], [150, 138, 118], Math.min(1, Math.max(0, patch[i] * 1.7 - 0.6)) * 0.6 + (lines[i] - 0.5) * 0.13)),
+    relief: paint(kit, size, false, (i) => grey(lines[i] * 0.28 + patch[i] * 0.72)),
   };
 }
 
@@ -113,7 +113,7 @@ export function woodSurface(kit: Kit): Surface {
   const warp = noise(size, 2, 5, 3, 33);
   const ring = (i: number, y: number): number => 0.5 + 0.5 * Math.sin((y / size) * Math.PI * 2 * 9 + warp[i] * 16);
   return {
-    map: paint(kit, size, true, (i, _x, y) => mix([142, 92, 52], [66, 38, 20], ring(i, y) * 0.55 + grain[i] * 0.45)),
+    map: paint(kit, size, true, (i, _x, y) => mix([136, 97, 62], [66, 44, 28], ring(i, y) * 0.55 + grain[i] * 0.45)),
     relief: paint(kit, size, false, (i, _x, y) => grey(0.4 + ring(i, y) * 0.2 + grain[i] * 0.4)),
   };
 }
@@ -231,4 +231,98 @@ export function clockTexture(kit: Kit): THREE.CanvasTexture {
     ctx.restore();
   });
   return finish(canvas, true, false);
+}
+
+/** Clean glass: almost nothing, with soft streaks where a window lies on it. The strength is in the alpha. */
+export function glassTexture(kit: Kit): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = kit.canvas2d(size, size);
+  const ctx = context(canvas);
+  const image = ctx.createImageData(size, size);
+  const smear = noise(size, 4, 4, 3, 71);
+  for (let i = 0; i < size * size; i += 1) {
+    const x = i % size;
+    const y = Math.floor(i / size);
+    const along = ((x + y) / size) % 1; // tiles, because it wraps on both sides
+    const streak = Math.max(0, 1 - Math.abs(along - 0.3) / 0.09) * 0.75 + Math.max(0, 1 - Math.abs(along - 0.46) / 0.025) * 0.5;
+    image.data[i * 4] = 214;
+    image.data[i * 4 + 1] = 240;
+    image.data[i * 4 + 2] = 238;
+    image.data[i * 4 + 3] = 12 + smear[i] * 12 + streak * 26;
+  }
+  ctx.putImageData(image, 0, 0);
+  return finish(canvas, true);
+}
+
+/** Banks of cloud over a pale horizon. Tiles from side to side, so it can drift. */
+export function skyTexture(kit: Kit): THREE.CanvasTexture {
+  const size = 256;
+  const bank = noise(size, 3, 6, 5, 83);
+  return paint(kit, size, true, (i, _x, y) => {
+    const up = 1 - y / size;
+    const clear = mix([255, 226, 170], [58, 92, 122], Math.min(1, up * 1.25));
+    const cloud = Math.min(1, Math.max(0, bank[i] * 3.2 - 1.45)) * (0.35 + 0.65 * Math.min(1, up * 1.6));
+    return mix(clear, mix([255, 214, 160], [172, 128, 112], up), cloud * 0.85);
+  });
+}
+
+/** Roofs against the sky, with lamps in some of the windows. Only the lamps have colour. */
+export function cityTexture(kit: Kit): THREE.CanvasTexture {
+  const width = 256;
+  const height = 400;
+  const canvas = kit.canvas2d(width, height);
+  const ctx = context(canvas);
+  ctx.clearRect(0, 0, width, height);
+  const rand = makeRng(91);
+  for (let x = -10; x < width;) {
+    const w = 24 + rand() * 34;
+    const h = 60 + rand() * 90;
+    const y = height - h;
+    ctx.fillStyle = '#0a0806';
+    ctx.fillRect(x, y, w, h);
+    ctx.beginPath();
+    ctx.moveTo(x - 3, y);
+    ctx.lineTo(x + w / 2, y - 12 - rand() * 26);
+    ctx.lineTo(x + w + 3, y);
+    ctx.fill();
+    ctx.fillRect(x + w * 0.7, y - 22, 6, 24);
+    ctx.fillStyle = '#ffffff';
+    for (let row = 0; row < 5; row += 1) for (let col = 0; col < 3; col += 1) if (rand() > 0.62) ctx.fillRect(x + 6 + col * (w / 3.4), y + 12 + row * 18, 4, 7);
+    x += w - 1;
+  }
+  return finish(canvas, true, false);
+}
+
+/** A soft round spot, white on black, for steam, sparks, dust and the dark under things. */
+export function blobTexture(kit: Kit): THREE.CanvasTexture {
+  const size = 64;
+  return paint(kit, size, false, (_i, x, y) => {
+    const far = Math.min(1, Math.hypot(x - 31.5, y - 31.5) / 31);
+    return grey(Math.pow(1 - far, 1.7));
+  });
+}
+
+/** A shaft of light: soft at both sides, strongest where it comes in. */
+export function shaftTexture(kit: Kit): THREE.CanvasTexture {
+  const size = 128;
+  const streak = noise(size, 9, 1, 3, 97);
+  const texture = paint(kit, size, true, (i, x, y) => {
+    const side = Math.pow(Math.sin((x / (size - 1)) * Math.PI), 1.6);
+    const down = y / (size - 1);
+    return grey(side * Math.pow(1 - down, 1.5) * Math.min(1, down * 7) * (0.45 + streak[i] * 0.7));
+  });
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  return texture;
+}
+
+/** Shadow that thins from the top down. */
+export function ceilingTexture(kit: Kit): THREE.CanvasTexture {
+  const size = 64;
+  const texture = paint(kit, size, false, (_i, _x, y) => {
+    const up = 1 - y / (size - 1);
+    return grey(up * up * (3 - 2 * up));
+  });
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  return texture;
 }
