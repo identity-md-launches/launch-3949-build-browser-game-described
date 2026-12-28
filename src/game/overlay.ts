@@ -26,8 +26,10 @@ export interface Reading {
   readonly boatX: number;
   readonly canUndo: boolean;
   readonly canRestart: boolean;
-  /** The gate ahead of a boat is open. */
+  /** The gate ahead of the chosen boat is open. */
   readonly open: boolean;
+  /** Only the other boat's gate is open: Call is the way to it. */
+  readonly otherOpen: boolean;
   readonly device: InputState['device'];
   /** False between locks, when only the picture shows. */
   readonly live: boolean;
@@ -41,7 +43,7 @@ function chips(reading: Reading): Chip[] {
     { keys: pad ? 'Stick' : 'A D', text: 'Pick arrow', tone: 'plain' },
     { keys: pad ? 'RT' : 'F', text: 'Turn valve', tone: 'plain' },
     { keys: pad ? 'A' : 'Space', text: 'Sail', tone: reading.open ? 'bright' : 'faint' },
-    { keys: pad ? 'LT' : 'G', text: 'Call boat', tone: 'plain' },
+    { keys: pad ? 'LT' : 'G', text: 'Call boat', tone: reading.otherOpen ? 'bright' : 'plain' },
     { keys: pad ? 'B' : 'Shift', text: 'Undo', tone: reading.canUndo ? 'plain' : 'faint' },
     { keys: pad ? 'X' : 'E', text: 'Restart', tone: reading.canRestart ? 'plain' : 'faint' },
   ];

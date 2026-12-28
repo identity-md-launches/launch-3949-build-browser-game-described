@@ -43,15 +43,16 @@ export class View {
     return this.height / 2 / Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / this.frame.scale;
   }
 
-  update(dt: number, layout: HudLayout, free: Rect, boardWidth: number, fog: THREE.Fog): void {
+  /** `keys`: a run is on, so room is kept under the lock for the key prompts. */
+  update(dt: number, layout: HudLayout, free: Rect, boardWidth: number, fog: THREE.Fog, keys: boolean): void {
     this.width = layout.width;
     this.height = layout.height;
     const margin = layout.shape === 'upright' ? 8 : 20;
-    const prompt = layout.touch ? 8 : PROMPT;
+    const prompt = !keys ? 0 : layout.touch ? 8 : PROMPT;
     const wide = Math.max(40, free.right - free.left - margin * 2);
-    const tall = Math.max(40, free.bottom - free.top - prompt - 12);
+    const tall = Math.max(40, free.bottom - free.top - prompt - (keys ? 12 : 0));
     const scale = Math.min(wide / boardWidth, tall / (HIGH - LOW), 120);
-    const goal: Frame = { scale, x: (free.left + free.right) / 2, y: free.top + 6 + tall / 2 };
+    const goal: Frame = { scale, x: (free.left + free.right) / 2, y: free.top + (keys ? 6 : 0) + tall / 2 };
     const ease = this.settled ? 1 - Math.exp(-dt * 4) : 1;
     this.settled = true;
     const f = this.frame;

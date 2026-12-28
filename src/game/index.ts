@@ -6,7 +6,8 @@
 // This file is the run. The rules are in rules.ts and the locks in levels.ts;
 // board.ts, boat.ts and tower.ts build what is seen, effects.ts answers each
 // move, view.ts frames it, overlay.ts writes on it, audio.ts is the sound, and
-// skipper.ts is the advice a player can ask for.
+// skipper.ts is the advice a player can ask for. words.ts says how the board stands,
+// and press.ts tells a click from a drag.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -21,20 +22,24 @@ import { Effects } from './effects';
 import { LEVELS } from './levels';
 import { createMaterials, reflections } from './materials';
 import { ACCENT, INK, Overlay, sailRefusal, SURFACE } from './overlay';
-import { DRAUGHT, heightAt, isSolved, leaking, LockPlay, sail, turnValve, type Attempt, type Block, type Way } from './rules';
+import { Press } from './press';
+import { heightAt, isSolved, leaking, LockPlay, sail, turnValve, type Attempt, type Way } from './rules';
 import { Skipper } from './skipper';
 import { buildTower, CLOCK_REACH, SHADE_Z } from './tower';
 import { View } from './view';
+import { picked, standing, turnRefusal, whereabouts } from './words';
 
 /** play: the player has the lock. leaving: it is solved and the view travels on. done: the last one is solved. */
 type Stage = 'play' | 'leaving' | 'done';
 
-const LINGER = 1.3; // seconds the solved lock stays in view before the canal moves on
+const LINGER = 1.3; // seconds the solved lock stays in view before the canal moves on. Its last sail can still be undone.
 const TRAVEL = 2.6;
 const FAREWELL = 4.8;
 const PERFECT = 1000;
 const PER_EXTRA_MOVE = 40;
 const LEAST = 400;
+/** The furthest run, kept between visits. */
+const SAVED = 'run';
 
 /** A boat on the canal, and where it is. The fleet's first is the one the player has sailed from the start. */
 interface Ship { readonly boat: Boat; x: number; speed: number }
@@ -43,12 +48,24 @@ interface Ship { readonly boat: Boat; x: number; speed: number }
 const DEMO: ReadonlyArray<Way | 0> = [-1, -1, 0, 1, 0, 1, 1, 0];
 const DEMO_STEP = 2.1;
 
+/** Where the kit's title or end panel stops on an upright phone. The kit does not report it, so these are its measured heights. */
+function panelFoot(layout: HudLayout, ended: boolean): number {
+  const { width, height, inset } = layout;
+  const tall = ended ? (width < 370 ? 549 : width < 425 ? 522 : 501) : (width < 330 ? 457 : width < 400 ? 420 : width < 450 ? 350 : 328);
+  const middle = (inset.top + height - inset.bottom) / 2;
+  return Math.max(middle + tall / 2, inset.top + Math.min(64, Math.max(16, width * 0.05)) + tall);
+}
+
 /** On the title and end screens, the part of the view the kit's panel leaves for the lock. */
-function besidePanel(layout: HudLayout): Rect {
+function besidePanel(layout: HudLayout, ended: boolean): Rect {
   const { width, height, inset } = layout;
   const right = width - inset.right;
   const bottom = height - inset.bottom;
-  if (layout.shape === 'upright') return { left: inset.left, top: height > 700 ? height * 0.76 : inset.top, right, bottom };
+  if (layout.shape === 'upright') {
+    const strip = panelFoot(layout, ended) + 12;
+    // With no strip worth the name under the panel, the tower fills the view behind it.
+    return { left: inset.left, top: bottom - 12 - strip > 50 ? strip : inset.top, right, bottom: bottom - 12 };
+  }
   const panel = layout.shape === 'short' ? Math.min(440, width * 0.62) + 48 : 540;
   return { left: right - panel > 260 ? panel : inset.left, top: inset.top, right, bottom };
 }
@@ -77,6 +94,7 @@ function setup(kit: Kit): Game {
   const overlay = new Overlay(kit.hud.canvas);
   const sound = createSound(kit);
   const cursor = new Cursor();
+  const press = new Press();
 
   let time = 0;
   let played = false;
@@ -96,6 +114,7 @@ function setup(kit: Kit): Game {
   let openGates = 0;
   let dripWait = 0;
   let leakSeen = false;
+  let news = ''; // something new that a move brought, told in place of the heights
   let device: InputState['device'] = 'keyboard';
 
   let solved = 0;
@@ -104,6 +123,50 @@ function setup(kit: Kit): Game {
   let movesBefore = 0;
   let undos = 0;
   let restarts = 0;
+  let credited = false; // the lock in view is counted in the figures above
+
+  // A notice about a move may stand in for the lesson of the lock. The lesson then comes back once.
+  let lesson = '';
+  let lessonLeft = 0;
+  let lessonUp = false;
+  let quiet = 0;
+  const tell = (text: string, seconds: number): void => {
+    if (lessonUp && lessonLeft < 2.5) lesson = '';
+    lessonUp = false;
+    quiet = seconds;
+    kit.hud.say(text, seconds);
+  };
+  const teach = (text: string, seconds: number): void => {
+    lesson = text;
+    lessonLeft = seconds;
+    lessonUp = true;
+    kit.hud.say(text, seconds);
+  };
+  const remind = (dt: number): void => {
+    if (lesson === '') return;
+    if (lessonUp) {
+      lessonLeft -= dt;
+      if (lessonLeft <= 0) lesson = '';
+      return;
+    }
+    quiet -= dt;
+    if (quiet > 0) return;
+    kit.hud.say(lesson, Math.max(6, lessonLeft));
+    lesson = '';
+  };
+
+  /** The run as it stood when its furthest lock opened: locks, score, in the fewest, moves, undos, restarts. */
+  const saved = (): number[] | null => {
+    const text = kit.store.get(SAVED);
+    if (typeof text !== 'string') return null;
+    const run = text.split(' ').map(Number);
+    const sound = run.length === 6 && run.every((n) => Number.isInteger(n) && n >= 0);
+    return sound && run[0] > 0 && run[0] < LEVELS.length ? run : null;
+  };
+  const save = (): void => {
+    if (solved >= LEVELS.length) kit.store.set(SAVED, '');
+    else if (solved > (saved()?.[0] ?? 0)) kit.store.set(SAVED, [solved, score, inFewest, movesBefore, undos, restarts].join(' '));
+  };
 
   const level = () => LEVELS[index];
   /** Boats are counted from the one furthest on; the player's first boat is always the last of them. */
@@ -145,28 +208,30 @@ function setup(kit: Kit): Game {
 
   /** Tell the player which lock this is and what is new in it. */
   const announce = (): void => {
+    credited = false;
     readOut();
-    kit.hud.say(`${level().name}. ${level().lesson}`, 11);
+    teach(`${level().name}. ${level().lesson}`, 11);
   };
 
-  const refusal = (block: Block): string => {
-    const from = cursor.way > 0 ? 'left' : 'right';
-    const to = cursor.way > 0 ? 'right' : 'left';
-    if (block === 'aground') return `A boat needs ${DRAUGHT} mark of water under it. Take water from somewhere else.`;
-    if (block === 'full') return `The chamber on the ${to} is full. Send water the other way first.`;
-    return `The chamber on the ${from} has no more to give. Fill it first.`;
-  };
-
-  const solve = (): void => {
+  /** The lock counts from here on: its last sail can no longer be undone. */
+  const credit = (): void => {
+    credited = true;
     solved += 1;
     if (play.moves <= level().par) inFewest += 1;
     score += Math.max(LEAST, PERFECT - PER_EXTRA_MOVE * Math.max(0, play.moves - level().par));
     movesBefore += play.moves;
     readOut();
-    tower.strike(solved);
-    sound.setHour(solved);
-    sound.chime(solved);
-    if (solved === LEVELS.length) sound.finale();
+    save();
+  };
+
+  /** Every boat is out. The lock stays in view a moment, and counts once the canal moves on. */
+  const solve = (): void => {
+    const hour = solved + 1;
+    readOut();
+    lesson = '';
+    tower.strike(hour);
+    sound.setHour(hour);
+    sound.chime(hour);
     const out = board.centre(level().chambers.length);
     effects.splash(out, level().exit * UNIT, 40, 0.9, 3.4);
     effects.flash(out, level().exit * UNIT + 1.2, 0xffd58a, 26);
@@ -174,29 +239,37 @@ function setup(kit: Kit): Game {
     fleet.forEach((ship) => ship.boat.cheer());
     elapsed = 0;
     swapped = false;
-    stage = solved === LEVELS.length ? 'done' : 'leaving';
-    kit.hud.say(play.moves <= level().par
+    stage = hour === LEVELS.length ? 'done' : 'leaving';
+    tell(play.moves <= level().par
       ? `Through in ${play.moves} moves. No one could do it in fewer.`
       : `Through in ${play.moves} moves. It can be done in ${level().par}.`, 4);
   };
 
   const pickWith = (used: InputState['device']): string => (used === 'touch' ? 'Drag right' : used === 'gamepad' ? 'Push the stick right' : 'Press D');
 
-  /** A move went through: count it, and show the leak if it ran. */
-  const commit = (attempt: Attempt): void => {
-    if (!attempt.next) return;
+  /** A move went through: count it, and show the leak if it ran. What to say of the leak, if anything. */
+  const commit = (attempt: Attempt): string => {
+    if (!attempt.next) return '';
     play.apply(attempt.next);
     const { leak } = level();
-    if (!attempt.dripped || !leak || !board.spout) return;
+    if (!attempt.dripped || !leak || !board.spout) return '';
     const { x, y, into } = board.spout;
     board.dripped(into);
     sound.drip();
     for (let i = 0; i < 5; i += 1) effects.drip(x + (i % 2) * 0.04, y - i * 0.07, attempt.next.water[into] * UNIT);
     effects.flash(x, y, 0x7fe9f5, 12);
-    if (!leakSeen) {
-      leakSeen = true;
-      kit.hud.say(`The leak has run: one mark to the ${leak.to > 0 ? 'right' : 'left'}. The drops under the chamber count the moves to the next.`, 8);
-    }
+    const side = leak.to > 0 ? 'right' : 'left';
+    if (leakSeen) return `The leak ran ${side}. `;
+    leakSeen = true;
+    news = `The leak has run: one mark to the ${side}. The drops under the chamber count the moves to the next.`;
+    return '';
+  };
+
+  /** Say how the lock stands after a move, with what led to it in front. */
+  const report = (before: string): void => {
+    if (news === '') tell(`${before}${standing(level(), play.state, chosen)}`, 5);
+    else tell(news, 8); // the first leak is news enough: the heights come with the next move
+    news = '';
   };
 
   /** Keep the choice on a boat that is still in the lock. */
@@ -225,13 +298,13 @@ function setup(kit: Kit): Game {
       const { bore } = level().pipes[valve];
       sound.pour(play.state.water[into] + bore, bore);
       showTurn(valve, way);
-      commit(attempt);
+      report(commit(attempt));
     } else if (attempt.block) {
       board.knock(valve, attempt.block === 'full' ? into : from);
       if (attempt.block === 'aground') eachBoat((ship, boat) => { if (play.state.boats[boat] === from) ship.boat.hop(); });
       sound.blocked();
       effects.flash(board.wallX(valve + 1), -0.6, 0xff3a1c, 9);
-      kit.hud.say(refusal(attempt.block), 4);
+      tell(turnRefusal(level(), play.state, valve, way, attempt.block), 6);
     }
   };
 
@@ -244,30 +317,29 @@ function setup(kit: Kit): Game {
   };
 
   const setSail = (): void => {
-    let attempt = sail(level(), play.state, chosen);
-    if (!attempt.next) {
-      // If only the other boat has its gate open, it is the one the player means.
-      const other = play.state.boats.findIndex((_place, boat) => sail(level(), play.state, boat).next !== null);
-      if (other >= 0) {
-        chosen = other;
-        attempt = sail(level(), play.state, other);
-      }
-    }
     const from = play.state.boats[chosen];
+    const attempt = sail(level(), play.state, chosen);
     if (attempt.next) {
       sound.sail();
       showSail(from);
-      commit(attempt);
+      const leaked = commit(attempt);
       if (isSolved(level(), play.state)) solve();
-      else if (index === 0 && play.state.boats[0] === 0) kit.hud.say(`Now level the next gate. ${pickWith(device)} to pick the other arrow.`, 7);
-      else if (isOut(chosen)) kit.hud.say('One boat is out. Now the other: neither may be left behind.', 5);
+      else {
+        lesson = ''; // it has done its work
+        const where = whereabouts(level(), play.state, chosen);
+        if (isOut(chosen)) tell('One boat is out. Now the other: neither may be left behind.', 5);
+        else if (index === 0 && from < 0) tell(`${where} Now level the next gate. ${pickWith(device)} to pick the other arrow.`, 7);
+        else report(`${where} ${leaked}`);
+      }
       choose();
     } else {
       board.bar(from + 1);
       shipOf(chosen).boat.nudge();
       sound.blocked();
       effects.flash(board.wallX(from + 1), 2.4, 0xff3a1c, 10);
-      kit.hud.say(sailRefusal(level(), play.state, chosen, attempt.block), 4);
+      // The mark over a boat says which one sails, so the other never goes in its place.
+      const other = play.state.boats.some((_place, boat) => sail(level(), play.state, boat).next !== null);
+      tell(other ? 'This boat is blocked. Press Call to select the boat with an open gate.' : sailRefusal(level(), play.state, chosen, attempt.block), 5);
     }
   };
 
@@ -286,32 +358,80 @@ function setup(kit: Kit): Game {
     const advice = skipper.think();
     if (!advice) return;
     const count = (n: number): string => `${n} ${n === 1 ? 'move' : 'moves'}`;
-    kit.hud.say(advice.back === 0
+    const who = play.state.boats.length > 1 ? `${whereabouts(level(), play.state, chosen)} ` : '';
+    tell(who + (advice.back === 0
       ? `The skipper sees a way out from here in ${count(advice.moves)}.`
-      : `The skipper sees no way out from here. Undo ${count(advice.back)} and there is one.`, 6);
+      : `The skipper sees no way out from here. Undo ${count(advice.back)} and there is one.`), 6);
+  };
+
+  /** Undo or Restart with nothing to take back: the wheel knocks and a lamp blinks. */
+  const idleKnock = (words: string): void => {
+    board.jolt(cursor.valve);
+    effects.flash(board.wallX(cursor.valve + 1), -0.6, 0xffb65c, 9);
+    sound.blocked();
+    tell(words, 4);
+  };
+
+  const undo = (): void => {
+    if (!play.undo()) { idleKnock('This is how the lock began. There is nothing to undo.'); return; }
+    undos += 1;
+    choose();
+    board.ripple();
+    sound.undo();
+    report('Move undone. ');
+  };
+
+  /** At the first lock of a new run, before any move: back to the furthest lock of an earlier one. */
+  const earlier = (): number[] | null => (index === 0 && !play.canUndo ? saved() : null);
+  const carryOn = (): boolean => {
+    const run = earlier();
+    if (!run) return false;
+    view.jump();
+    [solved, score, inFewest, movesBefore, undos, restarts] = run;
+    tower.strike(solved);
+    sound.setHour(solved);
+    sound.restart();
+    openLock(solved);
+    announce();
+    return true;
+  };
+
+  const restart = (): void => {
+    if (carryOn()) return;
+    if (!play.restart()) { idleKnock('The lock already stands as it began.'); return; }
+    restarts += 1;
+    chosen = 0;
+    board.ripple();
+    sound.restart();
+    tell('The lock is back as it began. Undo brings your moves back.', 4);
   };
 
   const act = (dt: number, input: InputState): void => {
-    if (cursor.update(dt, input)) sound.pick();
-    if (input.pressed('dash')) {
-      if (play.undo()) { undos += 1; choose(); board.ripple(); sound.undo(); } else {
-        sound.blocked();
-        kit.hud.say('This is how the lock began. There is nothing to undo.', 3);
-      }
-    } else if (input.pressed('use')) {
-      if (play.restart()) {
-        restarts += 1;
-        chosen = 0;
-        board.ripple();
-        sound.restart();
-        kit.hud.say('The lock is back as it began. Undo brings your moves back.', 4);
-      } else {
-        sound.blocked();
-        kit.hud.say('The lock already stands as it began.', 3);
-      }
-    } else if (input.pressed('primary')) turn();
+    const click = press.update(dt, input);
+    if (click === 'primary') turn();
+    else if (click === 'secondary') callBoat();
+    if (stage !== 'play') return;
+    if (cursor.update(dt, input, press.dragging)) {
+      sound.pick();
+      tell(picked(level(), play.state, cursor.valve, cursor.way), 3);
+    }
+    if (input.pressed('dash')) undo();
+    else if (input.pressed('use')) restart();
     else if (input.pressed('jump')) setSail();
-    else if (input.pressed('secondary')) callBoat();
+  };
+
+  /** While the solved lock is still in view, Undo takes its last sail back and Restart begins it again. */
+  const reopen = (input: InputState): boolean => {
+    const back = input.pressed('dash');
+    if (credited || !(back || input.pressed('use'))) return false;
+    stage = 'play';
+    tower.recall(solved);
+    sound.setHour(solved);
+    press.reset();
+    if (back) undo();
+    else { restart(); choose(); }
+    readOut();
+    return true;
   };
 
   /** Every boat glides to where the rules say it is. */
@@ -355,6 +475,7 @@ function setup(kit: Kit): Game {
   const travel = (dt: number): void => {
     elapsed += dt;
     if (elapsed < LINGER) { slide = 0; steer(dt); return; }
+    if (!credited) credit();
     const t = ease((elapsed - LINGER) / TRAVEL);
     if (kit.reducedMotion || t >= 0.5) {
       if (!swapped) {
@@ -380,6 +501,16 @@ function setup(kit: Kit): Game {
       stage = 'play';
       announce();
     }
+  };
+
+  /** Quit to the title between two locks: the next one stands ready, not half way in. */
+  const settle = (): void => {
+    if (stage !== 'leaving') return;
+    if (!credited) credit();
+    if (!swapped) openLock(index + 1);
+    slide = 0;
+    stage = 'play';
+    view.jump();
   };
 
   /** The title has a lock that works itself, to show what the game is. */
@@ -409,7 +540,7 @@ function setup(kit: Kit): Game {
   const show = (dt: number, live: boolean): void => {
     const still = kit.reducedMotion;
     const layout = kit.hud.layout();
-    view.update(dt, layout, live ? layout.free : besidePanel(layout), board.width, fog);
+    view.update(dt, layout, live ? layout.free : besidePanel(layout, stage === 'done'), board.width, fog, live);
     tower.shade(view.heightOf(0, SHADE_Z));
     // Upright, there is room above the lock for the whole clock. Otherwise it rises behind the glass.
     const ceiling = view.heightOf(live ? layout.free.top : layout.inset.top, -4.6);
@@ -440,6 +571,7 @@ function setup(kit: Kit): Game {
 
     if (!live) { overlay.clear(); return; }
     const gates = playing ? play.state.boats.filter((_place, boat) => sail(level(), play.state, boat).next !== null).length : 0;
+    const ready = playing && sail(level(), play.state, chosen).next !== null;
     if (gates > openGates) {
       sound.gate();
       eachBoat((_ship, boat) => {
@@ -448,7 +580,7 @@ function setup(kit: Kit): Game {
     }
     openGates = gates;
     overlay.draw(layout, view, board, {
-      level: level(), state: play.state, chosen, boatX: boats[chosen], canUndo: play.canUndo, canRestart: play.moves > 0, open: gates > 0, device, live: playing,
+      level: level(), state: play.state, chosen, boatX: boats[chosen], canUndo: play.canUndo, canRestart: play.moves > 0 || earlier() !== null, open: ready, otherOpen: gates > 0 && !ready, device, live: playing,
     });
   };
 
@@ -491,8 +623,12 @@ function setup(kit: Kit): Game {
       slide = 0;
       tower.setHour(0);
       openLock(0);
-      if (kit.reducedMotion) view.jump();
+      press.reset();
+      // The first frame stands where play does: easing over from the title drew the lock behind the controls.
+      view.jump();
       announce();
+      const run = saved();
+      if (run) tell(`You reached lock ${run[0] + 1} before. Press Restart to carry on there, or play on from lock 1.`, 9);
     },
 
     update(dt, input) {
@@ -500,18 +636,22 @@ function setup(kit: Kit): Game {
       device = input.device;
       hear(dt);
       if (stage === 'play') {
+        remind(dt);
         act(dt, input);
         listen();
         steer(dt);
         readOut();
-      } else if (stage === 'leaving') travel(dt);
+      } else if (reopen(input)) steer(dt);
+      else if (stage === 'leaving') travel(dt);
       else {
+        if (elapsed < LINGER && elapsed + dt >= LINGER) sound.finale();
         elapsed += dt;
         steer(dt);
         rejoice(dt);
       }
       show(dt, true);
       if (stage === 'done' && elapsed >= FAREWELL) {
+        credit();
         const fewest = LEVELS.reduce((sum, lock) => sum + lock.par, 0);
         kit.end({
           won: true,
@@ -530,6 +670,7 @@ function setup(kit: Kit): Game {
 
     idle(dt) {
       time += dt;
+      settle();
       hear(dt);
       demo(dt);
       show(dt, false);
@@ -549,7 +690,7 @@ function setup(kit: Kit): Game {
           levels: LEVELS.length,
           levelsSolved: solved,
           moves: play.moves,
-          totalMoves: movesBefore + (stage === 'play' ? play.moves : 0),
+          totalMoves: movesBefore + (credited ? 0 : play.moves),
           undos,
           restarts,
           boats: play.state.boats.length,
@@ -566,6 +707,7 @@ function setup(kit: Kit): Game {
     },
 
     render(renderer) {
+      tower.relight(kit.quality);
       if (kit.quality === 'low') {
         renderer.render(scene, view.camera);
         return;

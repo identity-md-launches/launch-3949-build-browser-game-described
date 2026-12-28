@@ -10,6 +10,8 @@ const FIRST_REPEAT = 0.34;
 const NEXT_REPEAT = 0.16;
 /** Look change that counts as one step, in radians: about a thumb's width of drag. */
 const DRAG = 0.24;
+/** The same with a mouse button held, where nothing fades: under a hundred pixels. */
+const HELD_DRAG = 0.2;
 
 interface Pick { readonly valve: number; readonly way: Way }
 
@@ -36,7 +38,7 @@ export class Cursor {
   get way(): Way { return this.picks[this.index].way; }
 
   /** Reads one frame of input. True when a different arrow is picked. */
-  update(dt: number, input: InputState): boolean {
+  update(dt: number, input: InputState, dragging: boolean): boolean {
     let steps = 0;
     const lean = input.move.x > PUSH ? 1 : input.move.x < -PUSH ? -1 : 0;
     if (lean !== this.leaning) {
@@ -48,8 +50,8 @@ export class Cursor {
       if (this.wait <= 0) { this.wait = NEXT_REPEAT; steps += lean; }
     }
     // A drag counts only while it goes on: small stray movements fade away.
-    this.dragged = this.dragged * Math.exp(-dt * 2.5) + input.look.x;
-    if (Math.abs(this.dragged) > DRAG) {
+    this.dragged = this.dragged * (dragging ? 1 : Math.exp(-dt * 2.5)) + input.look.x;
+    if (Math.abs(this.dragged) > (dragging ? HELD_DRAG : DRAG)) {
       steps += Math.sign(this.dragged);
       this.dragged = 0;
     }

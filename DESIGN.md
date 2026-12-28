@@ -54,6 +54,9 @@ A position with no way out is not a failure: nothing ends, and undo or restart a
 always takes the quickest way to the next open gate gets stuck in locks 2, 3, 4 and 7, and needs more than
 the fewest moves in 5, 6 and 8.
 
+The sail that opens a lock can be undone too, while the lock stays in view: 1.3 seconds, or until the end screen
+after the last one. The lock counts toward the score and progress only when the canal moves on.
+
 A lock scores 1000, less 40 for each move over the fewest, and never less than 400. Undone moves do not count.
 
 ## Colors
@@ -98,7 +101,8 @@ stands under one of the kit's pieces. The camera is fixed, 30 degrees wide and 0
 | Wide | Key prompts sit in a 40 px strip under the lock. The clock rises behind the glass. |
 | Upright phone | The lock fills the width, less 8 px each side, and the whole clock hangs above it where there is room. |
 | Phone on its side | The lock keeps to the height above the buttons, and the canals run to both edges. |
-| Title and end screens | The lock stands beside the kit's panel, or below it upright with the clock above (`besidePanel` in `index.ts`). |
+| Title and end screens | The lock stands beside the kit's panel. Upright, it fits the strip from 12 px under the panel to 12 px above the foot of the view, with no room kept for key prompts (`panelFoot` and `besidePanel` in `index.ts`). Where that strip is 50 px or less, as at 320x568, the tower fills the view behind the panel instead. |
+| First frame of a run | Already framed for play. Only changes during play ease. |
 | Touch, any shape | No key prompts, because the kit's buttons name the actions. |
 
 - Where the lock's name would reach over the clock, the clock hangs lower and at 80 percent.
@@ -139,6 +143,8 @@ no-entry sign where the other arrow would be. The leak's count is a row of drops
 | Effects | `effects.ts` | A pool of drops, a pool of soft glows and one lamp for every splash, bubble, puff, spark and flash. |
 | Skipper | `skipper.ts` | Searches ahead a little each frame. Says how many moves are left, or how many to undo when there is no way out. |
 | Arrow picker | `cursor.ts` | Stick, held key and drag all step along the same row of arrows. A one-way pipe has only one. |
+| Click or drag | `press.ts` | Where the mouse is not captured, a press acts on release or after 0.2 s, and not at all once it has dragged about 8 px. |
+| Words | `words.ts` | The heights and the open gate in a sentence, and why a turn was refused, with a way on that the pipes allow. |
 | Overlay | `overlay.ts` | Heights, equal signs, leak count, mark over the chosen boat, key prompts. |
 | Kit display | `readOut` in `index.ts` | Lock number and goal, gates passed, moves, fewest moves, score. |
 | Sound | `audio.ts` | A bed of water, a chord that changes every four seconds, a clock tick and a music box in time with it; a second part joins from lock 3. Rushing water and the boat's engine follow what moves. One sound for each action, a bell for each lock opened, and a run up the scale at the end. |
@@ -153,10 +159,17 @@ no-entry sign where the other arrow would be. The leak's count is a row of drops
 | Restart | E | X | Button |
 
 Call rings for a boat: its skipper says how many moves are left. With two boats it also changes which one Sail
-moves. If only the other boat's gate is open, Sail moves that one.
+moves. Sail only ever moves the marked boat. If that one is blocked and the other is not, the notice says to
+press Call, and the Call key prompt turns green.
 
 A restart can itself be undone. A move the lock does not allow is not counted; the game says why and
-what to do instead.
+what to do instead. Undo or Restart with nothing to take back knocks the chosen wheel and blinks an amber lamp.
+
+After each pick, turn, sail and undo the kit's notice says how the lock stands, because that line is the one a
+screen reader hears. If it replaces the lock's lesson early, the lesson comes back once when play goes quiet.
+
+The furthest lock reached is kept with `kit.store`. A new run always begins at lock 1. If an earlier run got
+further, a notice offers its lock, and Restart before the first move goes there with that run's score and moves.
 
 Reduced motion removes the waves, the rocking, the pulsing arrow, the drops, steam, sparks and flashes, the drifting
 dust and sky, the lock that works itself behind the title, and the travel between locks. The water's edge still brightens, more softly.
@@ -181,31 +194,28 @@ Stage 3, checked on the final source and the export in `dist/`, in headless Chro
 
 | Check | Result |
 | --- | --- |
-| `npm run build` | Passed. Source check clean (18 files), no build errors. |
+| `npm run build` | Passed. Source check clean (20 files), no build errors. |
 | `npx tsc --noEmit` | Passed, no errors. |
-| Full game by keyboard, by touch at 390x844 and by controller, on `dist/` | Passed: 282 of 282 checks each. |
-| Full game by mouse, and by keyboard with reduced motion | Passed: 282 of 282 checks each, on the build before the last change, which only adjusted two dusk light values. |
-| Sound, played in real time for about 25 seconds | Never silent once play began, quietest moment included. Highest peak 0.22 of full scale, so nothing clips. |
+| Full game at 1280x720 by keyboard, by mouse without capture, by controller, and by keyboard with reduced motion | Passed, all four. |
+| Full game by touch at 390x844, 390x700, 844x390 and 320x568 | Passed, all four. |
+| Each reported defect, run on the earlier export and on this one | All twelve appeared on the earlier export, and none on this one. |
+| Quality changed in Settings from a saved Low, Medium and High start | Medium and High always have one shadow-casting light, Low none. |
+| Saved run through a page that frames the game | A good value offers its lock and carries on. Four broken values are ignored. |
 | Design probe (`taste.mjs`) at 320, 390 and 1440 | 15 of 16 passed. |
 
-Each full game solves all eight locks in the fewest moves, and in every lock also checks that:
-
-- the overlay draws nothing under or over the kit's goal, counters, notice, bar, buttons or pause, and nothing on the
-  edge of the view (measured on the overlay's pixels);
-- a shut gate is refused without counting a move, and undo returns the lock to its start;
-- each arrow can be picked and each move counts once.
-
-It ends as won with 8,000 points and full progress, and Play again starts at lock 1. The rules and the locks have not
-changed since stage 2, where a search of every position confirmed the fewest moves.
+Each full game solves all eight locks in the fewest moves and ends as won with 8,000 points and full progress. It
+checks that every move counts once, that a move in locks 2 to 8 can be undone and made again, and, 136 times a
+game, that the overlay draws nothing over or under the kit's goal, counters, notice, bar, buttons or pause and
+that none of those leaves the view.
 
 How the runs were driven: frames were stepped by the test and 3D drawing was off except for screenshots, because the
-machine has no GPU. Input was synthetic, sent to the kit's own listeners or its controller reading. The probe ran on a
-copy of the export with 3D drawing off and fewer frames; it measures the page's text and controls. The console showed
-only three.js's notice that the kit's shadow type has been renamed.
+machine has no GPU. Keyboard and mouse input came from the browser. Touch and controller input was synthetic.
+Stage 3's first round also measured the sound in real time for about 25 seconds: never silent once play began, peak
+0.22 of full scale. The sounds themselves have not changed since.
 
 ## Drawing cost
 
-Measured at 1280x720, high quality. No frame rate on a real graphics card was measured.
+Measured at 1280x720, high quality, in the first round of stage 3. No frame rate on a real graphics card was measured.
 
 | | Draws a frame | Triangles a frame | Software render |
 | --- | --- | --- | --- |
@@ -220,8 +230,8 @@ ships with. The game's own work and three.js together take about 0.5 ms of proce
 
 | Domain | Coverage |
 | --- | --- |
-| Accessibility | Checked: input on four devices, reduced motion through the whole game, facts not carried by colour alone (signs, drops, signal arms, words). Not verified: screen reader, 200 percent zoom. The board is drawn on canvas, so a screen reader gets only the kit's goal, counters and notices. |
-| Layout | Checked on screenshots at 320x568, 390x844, 844x390 and 1280x720: title, play with one and two boats, and at 390x844 and 1280x720 the end screen. |
+| Accessibility | Checked: input on four devices, reduced motion through the whole game, facts not carried by colour alone (signs, drops, signal arms, words). The live notice gives the heights, the picked valve and the open gate, read back from Chromium's accessibility tree. Not verified: a real screen reader, 200 percent zoom. |
+| Layout | Checked on screenshots at 320x568, 390x844, 844x390 and 1280x720: title, play with one and two boats and the end screen, plus the title at 390x700 and 390x640. |
 | Writing | Checked: title, tagline and briefing within the first-screen word budget, verbs on actions, refusals that say what to do. |
 | Typography | Checked: sizes and weights in source, heights and counts legible at 320 wide. |
 | Colors | Overlay checked by calculation, above. Contrast of the kit's own text over the scene was looked at, not measured. |
@@ -233,6 +243,14 @@ ships with. The game's own work and three.js together take about 0.5 ms of proce
 | Medium | A lamp and a lit gear stood behind the goal text | Lamps hang higher, and a shadow under the ceiling darkens the head of the view (`tower.ts`, `shade`) |
 | Medium | Texture stretched along every bar, so brass and iron looked like wood | Grain in world units, eased edges (`batch.ts`) |
 | Medium | An arrow that would be refused glowed pale, close to one that would work | It turns red (`board.ts`, `update`) |
+| High | The last sail of a lock could not be undone | Undo works while the lock is in view, and the lock counts afterwards (`index.ts`, `reopen` and `credit`) |
+| High | At 390x700 the title panel hid the lock | It is framed in the strip under the panel (`index.ts`, `panelFoot`) |
+| High | The first frames after Play drew the lock behind the touch buttons | A run starts already framed (`index.ts`, `start`) |
+| Medium | Refusals gave advice the pipes did not allow, or called a chamber full when it was one mark short | They read the pipe, its neighbours and the leak (`words.ts`, `turnRefusal`) |
+| Medium | Sail could move the boat that was not marked | It moves only the marked one (`index.ts`, `setSail`) |
+| Medium | Shadows stayed off after a start in Low | The light follows the setting (`tower.ts`, `relight`) |
+| Medium | A screen reader never heard the water or the gate | The notice says them (`words.ts`, `standing`) |
+| Low | An uncaptured mouse drag turned the valve | A press waits to see whether it is a drag (`press.ts`) |
 | Low | An empty chamber flickered between its bed and a film of water | Water under a thirtieth of a unit deep is not drawn (`board.ts`, `update`) |
 | Low | The end screen spoke of one boat after a lock with two | It says both (`index.ts`) |
 
@@ -243,7 +261,10 @@ ships with. The game's own work and three.js together take about 0.5 ms of proce
   the resolution by itself where a machine falls behind.
 - Not tried on a physical phone or controller, or in Safari or Firefox.
 - The sound was measured, not listened to.
-- At 320 wide a long notice takes six lines beside the buttons. It is readable and covers nothing.
+- At 320 wide a long notice takes up to eleven lines beside the buttons. It is readable and covers nothing.
+- At 320x568 the title panel leaves no useful strip, so the lock is mostly hidden behind it until Play.
+- The panel heights in `panelFoot` were measured, because the kit does not report them. New title text means measuring again.
+- The furthest lock survives a reload only where the page that frames the game keeps the kit's saved data. Opened by itself, the page forgets it.
 - The one failed probe check is the kit's title panel, which has both a border and a shadow. It is protected.
 - `og:image` is a picture of lock 7 held inside the page, because the brief allows no image files. Most
   link previews need a real image address and will not show it.

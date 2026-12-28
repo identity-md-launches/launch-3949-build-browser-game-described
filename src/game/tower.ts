@@ -14,7 +14,11 @@ export interface Tower {
   shade(head: number): void;
   /** Hour the short hand points at, in locks opened. */
   strike(hour: number): void;
+  /** The lock was not opened after all: the hands go back to this hour and the works fall quiet. */
+  recall(hour: number): void;
   setHour(hour: number): void;
+  /** Fits the shadows to the quality setting. Costs nothing while it stays the same. */
+  relight(quality: Kit['quality']): void;
   update(dt: number, time: number, still: boolean): void;
 }
 
@@ -61,7 +65,12 @@ export function buildTower(kit: Kit, scene: THREE.Scene, materials: Materials): 
     return mesh;
   };
 
-  const wall = add(new THREE.PlaneGeometry(76, 76), materials.wall, 0, 8, WALL_Z);
+  // Tall enough for the title on a small phone, where the lock is far off and the wall goes on above it.
+  const height = 210;
+  const brick = new THREE.PlaneGeometry(76, height);
+  const uv = brick.getAttribute('uv');
+  for (let i = 0; i < uv.count; i += 1) uv.setY(i, uv.getY(i) * (height / 76));
+  const wall = add(brick, materials.wall, 0, height / 2 - 30, WALL_Z);
   wall.castShadow = false;
   // The bench, and the panelled cabinet under it.
   const joinery = new Batch();
@@ -155,9 +164,6 @@ export function buildTower(kit: Kit, scene: THREE.Scene, materials: Materials): 
   const key = new THREE.DirectionalLight(0xffe2b8, 2.1);
   key.position.set(-6, 11, 11);
   key.target.position.set(0, 1, -1);
-  key.castShadow = kit.quality !== 'low';
-  const map = kit.quality === 'high' ? 2048 : 1024;
-  key.shadow.mapSize.set(map, map);
   key.shadow.camera.left = -14;
   key.shadow.camera.right = 14;
   key.shadow.camera.top = 11;
@@ -176,6 +182,17 @@ export function buildTower(kit: Kit, scene: THREE.Scene, materials: Materials): 
   gloom.renderOrder = 1;
   scene.add(gloom);
 
+  const relight = (quality: Kit['quality']): void => {
+    key.castShadow = quality !== 'low';
+    const size = quality === 'high' ? 2048 : 1024;
+    if (key.shadow.mapSize.x === size) return;
+    key.shadow.mapSize.set(size, size);
+    // The renderer makes the map once, at the size it finds then.
+    key.shadow.map?.dispose();
+    key.shadow.map = null;
+  };
+  relight(kit.quality);
+
   // The day goes by as the locks open: gold afternoon light at first, dusk by the last.
   const noon = new THREE.Color(0xffe2b8);
   const dusk = new THREE.Color(0xffb384);
@@ -193,7 +210,9 @@ export function buildTower(kit: Kit, scene: THREE.Scene, materials: Materials): 
     },
     shade(head) { gloom.position.y = head + 0.05; },
     strike(next) { hour = next; ring = 1; },
+    recall(next) { hour = next; ring = 0; },
     setHour(next) { hour = next; shownHour = next; ring = 0; },
+    relight,
     update(dt, time, still) {
       shownHour += (hour - shownHour) * (1 - Math.exp(-dt * 1.6));
       hourHand.rotation.z = (-shownHour / 12) * Math.PI * 2;

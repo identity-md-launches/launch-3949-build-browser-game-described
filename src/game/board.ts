@@ -152,6 +152,11 @@ export class Board {
     this.waters[chamber + 1].alarm = 1;
   }
 
+  /** Nothing to take back: the wheel knocks and comes back. */
+  jolt(valve: number): void {
+    this.valves[valve].jolt = 1;
+  }
+
   /** A gate that stays shut: its lamp flares, and the water on both sides lights red. */
   bar(wall: number): void {
     this.gates[wall].alarm = 1;
